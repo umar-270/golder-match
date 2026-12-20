@@ -1,71 +1,52 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../app/routes.dart';
+import '../../../app/dependencies.dart';
+import '../../../core/services/permission_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/validation/validators.dart';
+import '../../../core/widgets/device_actions.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../account/presentation/pages/connect_telegram.dart';
-import '../../account/presentation/pages/location_prompt.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
-import '../../invitations/presentation/invitation_bloc.dart';
-import '../../profiles/data/dummy_profile_repository.dart';
+import '../../auth/presentation/session_bloc.dart';
 import '../../profiles/domain/profile.dart';
 import '../../profiles/presentation/profile_widgets.dart';
-import '../data/dummy_face_check.dart';
-import '../domain/face_check.dart';
-import 'face_bloc.dart';
-import 'face_check_view.dart';
-import 'onboarding_bloc.dart';
+import 'onboarding_cubit.dart';
+import 'selfie_intro.dart';
 
-/// The eight sign-up steps.
+/// The eight profile setup steps.
 class OnboardingPage extends StatelessWidget {
   const OnboardingPage({super.key});
 
   @override
-  Widget build(BuildContext context) => RepositoryProvider<FaceCheckRepository>(
-    create: (_) => DummyFaceCheck(),
-    child: MultiBlocProvider(
-      providers: [
-        BlocProvider(create: (c) => OnboardingBloc(c.read<ProfileRepository>())),
-        BlocProvider(create: (c) => FaceBloc(c.read<FaceCheckRepository>())),
-      ],
-      child: const _Flow(),
-    ),
+  Widget build(BuildContext context) => BlocProvider(
+    create: (c) => OnboardingCubit(c.read<Dependencies>(), c.read<SessionBloc>().state.user!.id),
+    child: const _Flow(),
   );
 }
 
 class _Flow extends StatelessWidget {
   const _Flow();
 
-  void _back(BuildContext context, int step) {
+  Future<void> _back(BuildContext context, int step) async {
     FocusManager.instance.primaryFocus?.unfocus();
-    if (step > 0) {
-      context.read<OnboardingBloc>().add(StepBack());
-    } else {
-      Navigator.pushReplacementNamed(context, Routes.login);
+    if (step > 0) return context.read<OnboardingCubit>().back();
+    final session = context.read<SessionBloc>();
+    if (await confirm(context, title: 'Sign out?', message: 'You can finish your profile after signing in again.', yes: 'Sign out')) {
+      session.add(LoggedOut());
     }
   }
 
-  Future<void> _finish(BuildContext context, OnboardingState s) async {
-    if (!s.location) {
-      if (!await askLocation(context) || !context.mounted) return;
-      context.read<OnboardingBloc>().add(PermissionGranted(location: true));
-    }
-    final draft = s.draft!.copyWith(age: s.age, city: 'Karachi');
-    context.read<SessionBloc>()
-      ..add(ProfileSaved(draft))
-      ..add(GenderSwitched(draft.gender))
-      ..add(TelegramChanged(s.telegram?.isEmpty ?? true ? null : s.telegram))
-      ..add(PermissionsChanged(location: true, notifications: s.notifications));
-    context.read<InvitationBloc>().add(NewMemberStarted(draft.id));
-    Navigator.pushNamedAndRemoveUntil(context, Routes.shell, (_) => false);
+  Future<void> _finish(BuildContext context) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final session = context.read<SessionBloc>();
+    final saved = await context.read<OnboardingCubit>().finish();
+    if (saved != null) session.add(ProfileChanged(saved));
   }
 
   @override
-  Widget build(BuildContext context) => BlocBuilder<OnboardingBloc, OnboardingState>(
+  Widget build(BuildContext context) => BlocBuilder<OnboardingCubit, OnboardingState>(
     builder: (context, s) {
-      final bloc = context.read<OnboardingBloc>();
+      final cubit = context.read<OnboardingCubit>();
       final last = s.step == kOnboardingSteps - 1;
       return PopScope(
         canPop: false,
@@ -121,6 +102,11 @@ class _Flow extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
                   child: Column(
                     children: [
+                      if (s.error != null && s.step == kOnboardingSteps - 1)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(s.error!, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.danger, fontSize: 13)),
+                        ),
                       if (s.step == 6)
                         const Padding(
                           padding: EdgeInsets.only(bottom: 6),
@@ -129,16 +115,14 @@ class _Flow extends StatelessWidget {
                       SizedBox(
                         width: double.infinity,
                         child: last
-                            ? AppButton('Finish', icon: Icons.check_rounded, onTap: () => _finish(context, s))
-                            : s.step == 2 && !(s.draft?.verified ?? false)
-                            ? const SizedBox.shrink()
+                            ? AppButton('Finish', icon: Icons.check_rounded, busy: s.busy, onTap: s.canContinue ? () => _finish(context) : null)
                             : AppButton(
-                                'Next',
+                                s.step == 2 && s.selfie == null || s.step == 4 && s.telegram.isEmpty ? 'Skip for now' : 'Next',
                                 trailing: Icons.chevron_right_rounded,
                                 onTap: s.canContinue
                                     ? () {
                                         FocusManager.instance.primaryFocus?.unfocus();
-                                        bloc.add(StepForward());
+                                        cubit.next();
                                       }
                                     : null,
                               ),
@@ -180,9 +164,9 @@ class _Flow extends StatelessWidget {
   );
 
   Widget _step(BuildContext context, OnboardingState s) {
-    final bloc = context.read<OnboardingBloc>();
+    final cubit = context.read<OnboardingCubit>();
     final draft = s.draft;
-    void change(Profile p) => bloc.add(DraftChanged(p));
+    final change = cubit.change;
 
     switch (s.step) {
       case 0:
@@ -195,7 +179,7 @@ class _Flow extends StatelessWidget {
               (Gender.female, 'I am a Woman'),
               (Gender.lgbtq, 'I am LGBTQ+'),
             ].indexed)
-              FadeSlideIn(index: i, child: _GenderCard(gender, title, selected: draft?.gender == gender, onTap: () => bloc.add(GenderChosen(gender)))),
+              FadeSlideIn(index: i, child: _GenderCard(gender, title, selected: draft?.gender == gender, onTap: () => cubit.chooseGender(gender))),
             _info(Icons.lock_rounded, 'Your information is private and will never be shared.'),
           ],
         );
@@ -206,11 +190,7 @@ class _Flow extends StatelessWidget {
           children: [
             const GoldenLogo(size: 48),
             const SizedBox(height: 8),
-            FaceIntro(
-          preview: samplePhotos(draft!.gender).first,
-          verified: draft.verified,
-          onVerified: () => change(draft.copyWith(verification: Verification.verified)),
-            ),
+            SelfieIntro(selfie: s.selfie, status: Verification.none, onTaken: cubit.tookSelfie),
           ],
         );
       case 3:
@@ -218,8 +198,14 @@ class _Flow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _heading('Add at least\n3 photos', 'Nice to meet you, ${draft!.firstName}!'),
-            PhotoGrid(photos: draft.photos, samples: samplePhotos(draft.gender), label: draft.name, onChanged: (p) => change(draft.copyWith(photos: p))),
-            const SizedBox(height: 14),
+            PhotoGrid(photos: draft.photos, label: draft.name, onChanged: (p) => change(draft.copyWith(photos: p))),
+            const SizedBox(height: 10),
+            Text(
+              '${draft.photos.length} of ${Validators.maxPhotos} photos · at least ${Validators.minPhotos} needed',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Validators.photos(draft.photos) == null ? AppColors.success : AppColors.muted, fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
             _info(Icons.error_rounded, 'One photo must clearly show your face. No nudity, and appear in every photo.'),
           ],
         );
@@ -227,8 +213,16 @@ class _Flow extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _heading('Connect Telegram', 'Optional. Matches can reach you there once you both agree. Tap Next to skip.'),
-            TelegramCard(handle: s.telegram, onChanged: (h) => bloc.add(TelegramSet(h ?? ''))),
+            _heading('Telegram', 'Optional. Matches can reach you there once you both agree.'),
+            TextFormField(
+              initialValue: s.telegram,
+              autocorrect: false,
+              inputFormatters: [Formatters.username, Formatters.max(32)],
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              validator: (v) => (v ?? '').isEmpty ? null : Validators.telegram(v),
+              decoration: const InputDecoration(labelText: 'Telegram username', prefixText: '@', prefixIcon: Icon(Icons.send_rounded)),
+              onChanged: cubit.setTelegram,
+            ),
           ],
         );
       case 5:
@@ -239,9 +233,12 @@ class _Flow extends StatelessWidget {
             TextFormField(
               initialValue: draft!.about,
               maxLines: 5,
-              maxLength: 150,
+              maxLength: Validators.aboutMax,
+              keyboardType: TextInputType.multiline,
               textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(hintText: 'A few honest lines', helperText: 'At least 10 characters'),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              validator: Validators.about,
+              decoration: const InputDecoration(hintText: 'A few honest lines', helperText: 'At least ${Validators.aboutMin} characters'),
               onChanged: (v) => change(draft.copyWith(about: v)),
             ),
           ],
@@ -258,15 +255,28 @@ class _Flow extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _heading('Permissions', 'Location is required. Notifications are up to you.'),
+            _heading('Almost done', 'Your city is needed. Location and notifications are up to you.'),
             _PermissionCard(
               icon: Icons.location_on_outlined,
-              title: 'Location Required',
+              title: 'Location',
               body: 'So we can introduce you to people nearby.',
-              granted: s.location,
+              granted: draft!.latitude != null,
+              busy: s.busy,
+              action: 'Use my location',
               onTap: () async {
-                if (await askLocation(context)) bloc.add(PermissionGranted(location: true));
+                if (await ensurePermission(context, AppPermission.location)) await cubit.useLocation();
               },
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: ValueKey('city-${draft.latitude}-${draft.longitude}'),
+              initialValue: draft.city,
+              textCapitalization: TextCapitalization.words,
+              inputFormatters: [Formatters.max(60)],
+              autovalidateMode: AutovalidateMode.onUserInteraction,
+              validator: Validators.city,
+              decoration: const InputDecoration(labelText: 'City', prefixIcon: Icon(Icons.location_city_outlined)),
+              onChanged: (v) => change(draft.copyWith(city: v)),
             ),
             const SizedBox(height: 14),
             _PermissionCard(
@@ -275,8 +285,7 @@ class _Flow extends StatelessWidget {
               body: 'Know when an invitation arrives or is accepted.',
               granted: s.notifications,
               onTap: () async {
-                final yes = await confirm(context, title: '"Golden Match" would like to send notifications', message: 'Alerts for invitations and messages.', yes: 'Allow');
-                if (yes) bloc.add(PermissionGranted(notifications: true));
+                if (await ensurePermission(context, AppPermission.notifications)) cubit.allowedNotifications();
               },
             ),
           ],
@@ -362,9 +371,7 @@ class _NameAndBirthdayState extends State<_NameAndBirthday> {
     final (controller, length) = [(_day, 2), (_month, 2), (_year, 4)][box];
     final kept = value.length > length ? value.substring(0, length) : value;
     if (controller.text != kept) controller.text = kept;
-    context.read<OnboardingBloc>().add(
-      BirthdayChanged(day: box == 0 ? kept : null, month: box == 1 ? kept : null, year: box == 2 ? kept : null),
-    );
+    context.read<OnboardingCubit>().birthday(day: box == 0 ? kept : null, month: box == 1 ? kept : null, year: box == 2 ? kept : null);
     if (kept.length < length || box == 2) return;
     final next = [_month, _year][box];
     [_monthFocus, _yearFocus][box].requestFocus();
@@ -384,7 +391,7 @@ class _NameAndBirthdayState extends State<_NameAndBirthday> {
         focusNode: focus,
         textAlign: TextAlign.center,
         keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        inputFormatters: [Formatters.digits],
         decoration: InputDecoration(hintText: hint, contentPadding: const EdgeInsets.symmetric(vertical: 16)),
         onChanged: (v) => _type(box, v),
       ),
@@ -394,13 +401,8 @@ class _NameAndBirthdayState extends State<_NameAndBirthday> {
   @override
   Widget build(BuildContext context) {
     final s = widget.state;
-    final bloc = context.read<OnboardingBloc>();
-    final age = s.age;
-    final error = s.year.length < 4
-        ? null
-        : age == null
-        ? 'Enter a real date'
-        : (age < 18 ? 'You must be at least 18 years old' : (age > 100 ? 'Check the year' : null));
+    final cubit = context.read<OnboardingCubit>();
+    final error = s.birthError;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -412,8 +414,12 @@ class _NameAndBirthdayState extends State<_NameAndBirthday> {
           initialValue: s.draft!.name,
           textCapitalization: TextCapitalization.words,
           textInputAction: TextInputAction.next,
+          keyboardType: TextInputType.name,
+          inputFormatters: [Formatters.name, Formatters.max(30)],
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          validator: Validators.name,
           decoration: const InputDecoration(hintText: 'Enter your nickname', prefixIcon: Icon(Icons.person_rounded)),
-          onChanged: (v) => bloc.add(DraftChanged(s.draft!.copyWith(name: v))),
+          onChanged: (v) => cubit.change(s.draft!.copyWith(name: v)),
         ),
         const SizedBox(height: 26),
         Row(
@@ -449,10 +455,11 @@ class _NameAndBirthdayState extends State<_NameAndBirthday> {
 }
 
 class _PermissionCard extends StatelessWidget {
-  const _PermissionCard({required this.icon, required this.title, required this.body, required this.granted, required this.onTap});
+  const _PermissionCard({required this.icon, required this.title, required this.body, required this.granted, required this.onTap, this.action = 'Allow', this.busy = false});
   final IconData icon;
   final String title, body;
-  final bool granted;
+  final bool granted, busy;
+  final String action;
   final VoidCallback onTap;
 
   @override
@@ -478,7 +485,7 @@ class _PermissionCard extends StatelessWidget {
         const SizedBox(height: 12),
         granted
             ? const Center(child: Pill('Allowed', icon: Icons.check_rounded, color: AppColors.success))
-            : AppButton('Allow', tone: ButtonTone.outline, height: 44, onTap: onTap),
+            : AppButton(action, tone: ButtonTone.outline, height: 44, busy: busy, onTap: onTap),
       ],
     ),
   );

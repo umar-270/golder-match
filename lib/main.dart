@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'app/app.dart';
+import 'app/dependencies.dart';
 
-void main() => runApp(const GoldenMatchApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(GoldenMatchApp(dependencies: await Dependencies.device()));
+}

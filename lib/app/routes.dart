@@ -1,37 +1,39 @@
 import 'package:flutter/material.dart';
 
 import '../core/widgets/background.dart';
+import '../features/account/presentation/pages/about_me_page.dart';
+import '../features/account/presentation/pages/account_pages.dart';
 import '../features/account/presentation/pages/edit_profile_page.dart';
+import '../features/account/presentation/pages/my_profile_page.dart';
 import '../features/account/presentation/pages/settings_page.dart';
 import '../features/auth/presentation/pages/auth_pages.dart';
 import '../features/auth/presentation/pages/intro_pages.dart';
-import '../features/account/presentation/pages/about_me_page.dart';
-import '../features/account/presentation/pages/account_pages.dart';
-import '../features/account/presentation/pages/my_profile_page.dart';
-import '../features/onboarding/presentation/onboarding_page.dart';
-import '../features/support/presentation/support_page.dart';
-import '../features/help/presentation/legal_page.dart';
+import '../features/auth/presentation/session_bloc.dart';
 import '../features/chat/presentation/chat_page.dart';
 import '../features/discover/presentation/pages/detail_page.dart';
 import '../features/discover/presentation/pages/filters_page.dart';
 import '../features/help/presentation/help_page.dart';
+import '../features/help/presentation/legal_page.dart';
 import '../features/membership/presentation/membership_page.dart';
+import '../features/membership/presentation/payment_page.dart';
 import '../features/notifications/presentation/notifications_page.dart';
+import '../features/onboarding/presentation/onboarding_page.dart';
 import '../features/shell/presentation/shell_page.dart';
 import '../features/shortlist/presentation/shortlist_page.dart';
+import '../features/support/presentation/support_page.dart';
 
+/// Paths double as deep links, for example `goldenmatch://app/chat/<matchId>`.
 class Routes {
-  static const splash = '/';
-  static const onboarding = '/onboarding';
-  static const welcome = '/welcome';
-  static const login = '/login';
+  /// Whatever fits the session: splash, welcome, sign in, profile setup or the app.
+  static const home = '/home';
   static const legal = '/legal';
-  static const shell = '/home';
+  static const privacy = '/privacy';
   static const detail = '/profile';
+  static const chat = '/chat';
   static const filters = '/filters';
   static const shortlist = '/shortlist';
-  static const chat = '/chat';
   static const membership = '/membership';
+  static const payment = '/payment';
   static const editProfile = '/edit-profile';
   static const settings = '/settings';
   static const notifications = '/notifications';
@@ -42,28 +44,41 @@ class Routes {
   static const verification = '/verification';
   static const webLogin = '/web-login';
   static const howTo = '/how-to';
-  static const privacy = '/privacy';
   static const support = '/support';
+
+  static String detailOf(String id) => '$detail/$id';
+  static String chatWith(String matchId) => '$chat/$matchId';
 }
 
 class DetailArgs {
-  const DetailArgs(this.id, [this.heroTag = '', this.preview = false]);
-  final String id, heroTag;
+  const DetailArgs({this.heroTag = '', this.preview = false});
+  final String heroTag;
   final bool preview;
 }
 
-Route<dynamic> onGenerateRoute(RouteSettings s) {
-  final Widget page = switch (s.name) {
-    Routes.onboarding => const OnboardingPage(),
-    Routes.welcome => const WelcomePage(),
-    Routes.login => const LoginPage(),
+bool isPublicRoute(String? name) => name == Routes.home || name == Routes.legal || name == Routes.privacy;
+
+Widget _home(SessionState s) => switch (s.status) {
+  SessionStatus.starting => const SplashPage(),
+  SessionStatus.failed => StartFailedPage(message: s.error ?? ''),
+  SessionStatus.signedOut => s.introSeen ? const LoginPage() : const WelcomePage(),
+  SessionStatus.needsProfile => const OnboardingPage(),
+  SessionStatus.ready => const ShellPage(),
+};
+
+Widget _page(RouteSettings settings, SessionState session) {
+  final uri = Uri.parse(settings.name ?? Routes.home);
+  final path = uri.pathSegments.isEmpty ? Routes.home : '/${uri.pathSegments.first}';
+  final id = uri.pathSegments.length > 1 ? uri.pathSegments[1] : null;
+  return switch (path) {
     Routes.legal => const LegalPage(),
-    Routes.shell => const ShellPage(),
-    Routes.detail => DetailPage(args: s.arguments! as DetailArgs),
+    Routes.privacy => const LegalPage(privacy: true),
+    Routes.detail when id != null => DetailPage(id: id, args: settings.arguments as DetailArgs? ?? const DetailArgs()),
+    Routes.chat when id != null => ChatPage(matchId: id),
     Routes.filters => const FiltersPage(),
     Routes.shortlist => const ShortlistPage(),
-    Routes.chat => ChatPage(partnerId: s.arguments! as String),
     Routes.membership => const MembershipPage(),
+    Routes.payment => const PaymentPage(),
     Routes.editProfile => const EditProfilePage(),
     Routes.settings => const SettingsPage(),
     Routes.notifications => const NotificationsPage(),
@@ -74,27 +89,26 @@ Route<dynamic> onGenerateRoute(RouteSettings s) {
     Routes.verification => const VerificationPage(),
     Routes.webLogin => const WebLoginPage(),
     Routes.howTo => const HowToUsePage(),
-    Routes.privacy => const LegalPage(privacy: true),
     Routes.support => const SupportPage(),
-    _ => const SplashPage(),
+    _ => _home(session),
   };
+}
+
+Route<dynamic> onGenerateRoute(RouteSettings s, SessionState session) {
+  final modal = s.name == Routes.membership;
+  final page = _page(s, session);
   return PageRouteBuilder(
     settings: s,
-    fullscreenDialog: s.name == Routes.membership,
+    fullscreenDialog: modal,
     transitionDuration: const Duration(milliseconds: 380),
     reverseTransitionDuration: const Duration(milliseconds: 280),
     pageBuilder: (_, _, _) => AppBackground(child: page),
     transitionsBuilder: (_, animation, _, child) {
       final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
-      // The splash hands over with a plain fade.
-      if (s.name == Routes.welcome) return FadeTransition(opacity: curved, child: child);
       return FadeTransition(
         opacity: curved,
         child: SlideTransition(
-          position: Tween(
-            begin: s.name == Routes.membership ? const Offset(0, .12) : const Offset(.06, 0),
-            end: Offset.zero,
-          ).animate(curved),
+          position: Tween(begin: modal ? const Offset(0, .12) : const Offset(.06, 0), end: Offset.zero).animate(curved),
           child: child,
         ),
       );

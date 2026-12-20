@@ -3,31 +3,62 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../app/dependencies.dart';
 import '../../../../app/routes.dart';
+import '../../../../core/bloc/load_cubit.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/async_view.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../account/presentation/bloc/settings_bloc.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
+import '../../../auth/presentation/session_bloc.dart';
+import '../../../chat/presentation/open_chat.dart';
 import '../../../invitations/domain/invitation.dart';
-import '../../../invitations/presentation/invitation_bloc.dart';
+import '../../../invitations/presentation/invitations_cubit.dart';
 import '../../../profiles/domain/profile.dart';
+import '../../../profiles/presentation/profile_cubits.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
+import '../../../safety/presentation/blocked_cubit.dart';
+import '../../../safety/presentation/report_sheet.dart';
 
-class DetailPage extends StatefulWidget {
-  const DetailPage({super.key, required this.args});
+class DetailPage extends StatelessWidget {
+  const DetailPage({super.key, required this.id, this.args = const DetailArgs()});
+  final String id;
   final DetailArgs args;
+
   @override
-  State<DetailPage> createState() => _DetailPageState();
+  Widget build(BuildContext context) {
+    if (args.preview) return _Detail(context.watch<SessionBloc>().state.me, args);
+    return BlocProvider(
+      create: (c) => ProfileCubit(c.read<Dependencies>().profiles, id)..load(),
+      child: BlocBuilder<ProfileCubit, Loadable<Profile>>(
+        builder: (context, state) => state.data != null
+            ? _Detail(state.data!, args)
+            : Scaffold(
+                appBar: AppBar(),
+                body: state.failed
+                    ? ErrorRetry(message: state.error!, onRetry: () => context.read<ProfileCubit>().load())
+                    : const ListSkeleton(height: 120, count: 4),
+              ),
+      ),
+    );
+  }
 }
 
-class _DetailPageState extends State<DetailPage> {
+class _Detail extends StatefulWidget {
+  const _Detail(this.profile, this.args);
+  final Profile profile;
+  final DetailArgs args;
+
+  @override
+  State<_Detail> createState() => _DetailState();
+}
+
+class _DetailState extends State<_Detail> {
   int _photo = 0;
 
   Future<void> _menu(String action, Profile p) async {
-    if (action == 'report') {
-      await showReportSheet(context, p.firstName);
-      return;
-    }
+    if (action == 'report') return showReportSheet(context, p.firstName, userId: p.id);
+    final blocked = context.read<BlockedCubit>();
+    final navigator = Navigator.of(context);
     final yes = await confirm(
       context,
       title: 'Block ${p.firstName}?',
@@ -35,19 +66,16 @@ class _DetailPageState extends State<DetailPage> {
       yes: 'Block',
     );
     if (!yes || !mounted) return;
-    context.read<SettingsBloc>().add(ProfileBlocked(p.id));
-    showToast(context, '${p.firstName} has been blocked', icon: Icons.block_rounded);
-    Navigator.popUntil(context, (route) => route.isFirst);
+    final error = await blocked.block(p.id);
+    if (!mounted) return;
+    showToast(context, error ?? '${p.firstName} has been blocked', icon: Icons.block_rounded);
+    if (error == null) navigator.popUntil((route) => route.isFirst);
   }
 
   Widget _actions(Profile me, Profile p, Invitation? inv) {
     if (inv?.expired ?? false) return const AppButton('Invitation expired', icon: Icons.timer_off_rounded);
     if (inv?.status == InviteStatus.accepted) {
-      return AppButton(
-        'Open chat',
-        icon: Icons.chat_bubble_rounded,
-        onTap: () => Navigator.pushNamed(context, Routes.chat, arguments: p.id),
-      );
+      return AppButton('Open chat', icon: Icons.chat_bubble_rounded, onTap: () => openChat(context, p.id));
     }
     if (inv != null && inv.toId == me.id && inv.status == InviteStatus.pending) {
       return Row(
@@ -134,8 +162,9 @@ class _DetailPageState extends State<DetailPage> {
   Widget build(BuildContext context) {
     final me = context.watch<SessionBloc>().state.me;
     final preview = widget.args.preview;
-    final p = preview ? me : context.read<ProfileRepository>().byId(widget.args.id);
-    final inv = context.watch<InvitationBloc>().state.between(me.id, p.id);
+    final p = widget.profile;
+    context.watch<InvitationsCubit>();
+    final inv = preview ? null : context.read<InvitationsCubit>().withMember(p.id);
     final unlocked = preview || (inv?.live ?? false);
     final details = [
       (Icons.cake_outlined, 'Age', '${p.age} years'),
@@ -316,30 +345,3 @@ class _DetailPageState extends State<DetailPage> {
   }
 }
 
-Future<void> showReportSheet(BuildContext context, String who) async {
-  final reason = await showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (ctx) => SafeArea(
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 18),
-            Text('Report $who', style: display(19)),
-            for (final r in const ['Fake profile', 'Inappropriate messages', 'Asking for money', 'Harassment', 'Something else'])
-              ListTile(
-                leading: const Icon(Icons.flag_outlined, color: AppColors.danger),
-                title: Text(r),
-                onTap: () => Navigator.pop(ctx, r),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
-  if (reason != null && context.mounted) {
-    showToast(context, 'Report received. Our safety team will review it.', icon: Icons.shield_rounded);
-  }
-}

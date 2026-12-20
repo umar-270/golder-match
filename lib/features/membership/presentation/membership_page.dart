@@ -1,17 +1,16 @@
-import '../../account/presentation/pages/menu_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../app/routes.dart';
 import '../../../core/constants.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
-import '../../notifications/domain/app_notification.dart';
-import '../../notifications/presentation/notification_bloc.dart';
-import '../domain/plan.dart';
+import '../../account/presentation/pages/menu_card.dart';
+import '../../auth/presentation/session_bloc.dart';
 import '../../profiles/domain/profile.dart';
-import 'membership_bloc.dart';
+import '../domain/plan.dart';
+import 'membership_cubit.dart';
 
 class MembershipPage extends StatelessWidget {
   const MembershipPage({super.key});
@@ -62,14 +61,14 @@ class MembershipPage extends StatelessWidget {
     ),
   );
 
-  Widget _plan(BuildContext context, Plan plan, MembershipState s, int index) {
+  Widget _plan(BuildContext context, Plan plan, MembershipData s, int index) {
     final selected = s.selected == plan.id;
     return FadeSlideIn(
       index: index,
       child: Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Pressable(
-          onTap: () => context.read<MembershipBloc>().add(PlanSelected(plan.id)),
+          onTap: () => context.read<MembershipCubit>().select(plan.id),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
             padding: const EdgeInsets.all(16),
@@ -94,10 +93,10 @@ class MembershipPage extends StatelessWidget {
                         children: [
                           Text(plan.title, style: display(17)),
                           if (plan.popular) const Pill('Popular', icon: Icons.star_rounded, color: AppColors.rose, selected: true),
-                          if (s.active == plan.id) const Pill('Current', color: AppColors.success, selected: true),
+                          if (s.current?.planId == plan.id) const Pill('Current', color: AppColors.success, selected: true),
                         ],
                       ),
-                      Text(plan.monthly, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                      Text(plan.billing, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -119,15 +118,15 @@ class MembershipPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final male = context.watch<SessionBloc>().state.isMale;
+    final gender = context.watch<SessionBloc>().state.me.gender;
     return Scaffold(
       appBar: AppBar(title: const Text('Membership')),
       body: SafeArea(
-        child: !male
+        child: gender != Gender.male
             ? ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
-                  _hero(context.read<SessionBloc>().state.gender == Gender.female ? 'Free for women' : 'Free for you', 'Every feature, no payment.'),
+                  _hero(gender == Gender.female ? 'Free for women' : 'Free for you', 'Every feature, no payment.'),
                   const SizedBox(height: 18),
                   AppCard(
                     child: Column(
@@ -145,90 +144,43 @@ class MembershipPage extends StatelessWidget {
                   ),
                 ],
               )
-            : BlocConsumer<MembershipBloc, MembershipState>(
-                listenWhen: (a, b) => a.processing && !b.processing,
-                listener: (context, s) {
-                  final plan = s.activePlan!;
-                  context.read<NotificationBloc>().add(
-                    NotificationAdded(
-                      AppNotification(
-                        type: NoticeType.membership,
-                        title: '${plan.title} plan active',
-                        body: 'Unlimited invitations are unlocked.',
-                        time: DateTime.now(),
-                        forWomen: false,
-                      ),
+            : AsyncView<MembershipCubit, MembershipData>(
+                skeleton: const ListSkeleton(height: 100, count: 4),
+                builder: (context, s) => ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    _hero('Become a member', 'Women join free. Membership is for men.'),
+                    const SizedBox(height: 18),
+                    for (var i = 0; i < s.plans.length; i++) _plan(context, s.plans[i], s, i),
+                    const SectionTitle('What you get'),
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 250),
+                      child: AppCard(child: Column(children: [for (final b in s.plan.benefits) _check(b)])),
                     ),
-                  );
-                  showSuccess(
-                    context,
-                    title: 'Welcome, member',
-                    message: 'Your ${plan.title} plan is active. This is a demo, so nothing was charged.',
-                  );
-                },
-                builder: (context, s) {
-                  final plan = s.plans.firstWhere((p) => p.id == s.selected);
-                  return ListView(
-                    padding: const EdgeInsets.all(20),
-                    children: [
-                      _hero('Become a member', 'Women join free. Membership is for men.'),
-                      const SizedBox(height: 18),
-                      for (var i = 0; i < s.plans.length; i++) _plan(context, s.plans[i], s, i),
-                      const SectionTitle('What you get'),
-                      AnimatedSize(
-                        duration: const Duration(milliseconds: 250),
-                        child: AppCard(child: Column(children: [for (final b in plan.benefits) _check(b)])),
-                      ),
-                      const SectionTitle('Payment method'),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          for (final (m, icon) in const [
-                            ('Card', Icons.credit_card_rounded),
-                            ('JazzCash', Icons.account_balance_wallet_outlined),
-                            ('Easypaisa', Icons.payments_outlined),
-                            ('UPI', Icons.qr_code_rounded),
-                            ('Apple Pay', Icons.apple_rounded),
-                          ])
-                            Pill(
-                              m,
-                              icon: icon,
-                              selected: s.method == m,
-                              onTap: () => context.read<MembershipBloc>().add(PaymentMethodSelected(m)),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 22),
-                      AppButton(
-                        s.active == s.selected ? 'This is your current plan' : 'Upgrade · ${plan.price}',
-                        tone: ButtonTone.rose,
-                        busy: s.processing,
-                        onTap: s.active == s.selected ? null : () => context.read<MembershipBloc>().add(UpgradeRequested()),
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Plans renew automatically until cancelled. Demo only: no payment is taken.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: AppColors.muted, fontSize: 12),
-                      ),
-                      Wrap(
-                        alignment: WrapAlignment.center,
-                        children: [
-                          TextButton(
-                            onPressed: () => showToast(
-                              context,
-                              s.isMember ? '${s.activePlan!.title} plan restored' : 'No earlier purchase found',
-                              icon: Icons.restore_rounded,
-                            ),
-                            child: const Text('Restore purchases'),
-                          ),
-                          TextButton(onPressed: () => Navigator.pushNamed(context, Routes.legal), child: const Text('Terms & privacy')),
-                        ],
-                      ),
-                    ],
-                  );
-                },
+                    const SizedBox(height: 22),
+                    AppButton(
+                      s.current?.planId == s.selected ? 'This is your current plan' : 'Continue · ${s.plan.price}',
+                      tone: ButtonTone.rose,
+                      onTap: s.current?.planId == s.selected ? null : () => Navigator.pushNamed(context, Routes.payment),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text('Plans renew automatically until cancelled.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                        TextButton(
+                          onPressed: () async {
+                            final found = await context.read<MembershipCubit>().restore();
+                            if (context.mounted) showToast(context, found ? 'Your plan was restored' : 'No earlier purchase found', icon: Icons.restore_rounded);
+                          },
+                          child: const Text('Restore purchases'),
+                        ),
+                        TextButton(onPressed: () => Navigator.pushNamed(context, Routes.legal), child: const Text('Terms & privacy')),
+                      ],
+                    ),
+                  ],
+                ),
               ),
       ),
     );

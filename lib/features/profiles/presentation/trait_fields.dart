@@ -39,8 +39,6 @@ String traitLabel(String category, String value) => switch (category) {
   _ => value,
 };
 
-int heightCm(Profile p) => (int.tryParse(p.height.split(' ').first) ?? 170).clamp(140, 210);
-
 /// Height, lifestyle and goals as a stack of glass cards.
 class TraitFields extends StatelessWidget {
   const TraitFields({super.key, required this.draft, required this.onChanged});
@@ -67,7 +65,7 @@ class TraitFields extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cm = heightCm(draft);
+    final cm = draft.heightCm.clamp(140, 210);
     final sections = <Widget>[
       _Section(
         icon: Icons.accessibility_new_rounded,
@@ -79,7 +77,7 @@ class TraitFields extends StatelessWidget {
         ),
         child: SliderTheme(
           data: SliderTheme.of(context).copyWith(trackHeight: 6, thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 12)),
-          child: Slider(value: cm.toDouble(), min: 140, max: 210, onChanged: (v) => onChanged(draft.copyWith(height: '${v.round()} cm'))),
+          child: Slider(value: cm.toDouble(), min: 140, max: 210, onChanged: (v) => onChanged(draft.copyWith(heightCm: v.round()))),
         ),
       ),
       for (final name in kTraits.keys.where((k) => k != 'Net worth')) _category(name),

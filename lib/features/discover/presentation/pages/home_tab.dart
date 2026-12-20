@@ -1,36 +1,45 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../app/routes.dart';
+import '../../../../core/bloc/load_cubit.dart';
+import '../../../../core/constants.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/validation/validators.dart';
+import '../../../../core/widgets/async_view.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../account/presentation/bloc/settings_bloc.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
+import '../../../auth/presentation/session_bloc.dart';
 import '../../../invitations/domain/invitation.dart';
-import '../../../invitations/presentation/invitation_bloc.dart';
-import '../../../membership/presentation/membership_bloc.dart';
-import '../../../notifications/presentation/notification_bloc.dart';
+import '../../../invitations/presentation/invitations_cubit.dart';
+import '../../../membership/presentation/membership_cubit.dart';
+import '../../../notifications/presentation/notifications_cubit.dart';
 import '../../../profiles/domain/profile.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
-import '../bloc/discover_bloc.dart';
+import '../discover_cubit.dart';
+
+/// List or grid.
+class LayoutCubit extends Cubit<bool> {
+  LayoutCubit() : super(false);
+  void toggle() => emit(!state);
+}
 
 class HomeTab extends StatelessWidget {
   const HomeTab({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final session = context.watch<SessionBloc>().state;
-    final state = context.watch<DiscoverBloc>().state;
-    final blocked = context.watch<SettingsBloc>().state.blocked;
-    final scope = context.watch<InvitationBloc>().state.scopeFor(session.me);
-    final people = state.visible(session.gender, blocked, null, scope);
+    final me = context.watch<SessionBloc>().state.me;
+    final state = context.watch<DiscoverCubit>().state;
+    final grid = context.watch<LayoutCubit>().state;
+    final data = state.data;
+    final people = data?.people ?? const <Profile>[];
+    final filtered = data != null && (data.filter.isActive || data.query.isNotEmpty);
 
     return RefreshIndicator(
       color: AppColors.peach,
-      onRefresh: () async {
-        final bloc = context.read<DiscoverBloc>()..add(DiscoverRefreshed());
-        await bloc.stream.firstWhere((s) => !s.loading);
-      },
+      onRefresh: () => context.read<DiscoverCubit>().load(silent: true),
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -39,18 +48,18 @@ class HomeTab extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
             sliver: SliverList.list(
               children: [
-                _Header(me: session.me),
+                _Header(me: me),
                 const SizedBox(height: 14),
                 const _SearchRow(),
                 const SizedBox(height: 14),
-                _Banner(male: session.isMale),
+                _Banner(me: me),
                 Row(
                   children: [
                     Expanded(
                       child: SectionTitle(
-                        state.loading
+                        data == null
                             ? 'Curating for you'
-                            : session.gender.canInvite
+                            : me.gender.canInvite
                             ? '${people.length} introductions'
                             : '${people.length} profiles open to you',
                       ),
@@ -61,31 +70,23 @@ class HomeTab extends StatelessWidget {
                       icon: const Icon(Icons.favorite_border_rounded),
                     ),
                     IconButton(
-                      tooltip: state.grid ? 'List view' : 'Grid view',
-                      onPressed: () => context.read<DiscoverBloc>().add(LayoutToggled()),
-                      icon: Icon(state.grid ? Icons.view_agenda_outlined : Icons.grid_view_rounded),
+                      tooltip: grid ? 'List view' : 'Grid view',
+                      onPressed: () => context.read<LayoutCubit>().toggle(),
+                      icon: Icon(grid ? Icons.view_agenda_outlined : Icons.grid_view_rounded),
                     ),
                   ],
                 ),
               ],
             ),
           ),
-          if (state.loading)
+          if (data == null && !state.failed)
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 18),
               sliver: SliverList.builder(itemCount: 2, itemBuilder: (_, _) => const _Skeleton()),
             )
-          else if (state.failed)
-            SliverToBoxAdapter(
-              child: EmptyState(
-                icon: Icons.wifi_off_rounded,
-                title: 'Something went wrong',
-                message: 'We could not load profiles.',
-                action: 'Try again',
-                onAction: () => context.read<DiscoverBloc>().add(DiscoverRefreshed()),
-              ),
-            )
-          else if (people.isEmpty && scope != null && scope.isEmpty)
+          else if (data == null)
+            SliverToBoxAdapter(child: ErrorRetry(message: state.error!, onRetry: () => context.read<DiscoverCubit>().load()))
+          else if (people.isEmpty && !filtered && me.gender == Gender.female)
             const SliverToBoxAdapter(
               child: EmptyState(
                 icon: Icons.mail_outline_rounded,
@@ -100,15 +101,13 @@ class HomeTab extends StatelessWidget {
                 title: 'No profiles found',
                 message: 'Try a different search or relax your filters.',
                 action: 'Reset filters',
-                onAction: () => context.read<DiscoverBloc>()
-                  ..add(FilterApplied(const ProfileFilter()))
-                  ..add(QueryChanged('')),
+                onAction: () => context.read<DiscoverCubit>().reset(),
               ),
             )
           else
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
-              sliver: state.grid
+              sliver: grid
                   ? SliverGrid.builder(
                       gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                         maxCrossAxisExtent: 240,
@@ -140,11 +139,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final unread = context
-        .watch<NotificationBloc>()
-        .state
-        .where((n) => !n.read && (me.gender == Gender.male ? n.forMen : n.forWomen))
-        .length;
+    final unread = context.watch<NotificationsCubit>().state.data?.where((n) => !n.read).length ?? 0;
     return Row(
       children: [
         Avatar(me.photo, label: me.name, size: 46),
@@ -181,19 +176,27 @@ class _SearchRow extends StatefulWidget {
 }
 
 class _SearchRowState extends State<_SearchRow> {
-  late final _search = TextEditingController(text: context.read<DiscoverBloc>().state.query);
+  late final _search = TextEditingController(text: context.read<DiscoverCubit>().query);
+  Timer? _debounce;
+
+  void _typed(String value) {
+    final cubit = context.read<DiscoverCubit>();
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () => cubit.search(value));
+  }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final active = context.select((DiscoverBloc b) => b.state.filter.isActive);
-    return BlocListener<DiscoverBloc, DiscoverState>(
-      listenWhen: (a, b) => a.query != b.query && b.query.isEmpty,
+    final active = context.select((DiscoverCubit c) => c.state.data?.filter.isActive ?? false);
+    return BlocListener<DiscoverCubit, Loadable<DiscoverData>>(
+      listenWhen: (a, b) => a.data?.query != b.data?.query && b.data?.query == '',
       listener: (_, _) => _search.clear(),
       child: Row(
         children: [
@@ -201,7 +204,8 @@ class _SearchRowState extends State<_SearchRow> {
             child: TextField(
               controller: _search,
               textInputAction: TextInputAction.search,
-              onChanged: (v) => context.read<DiscoverBloc>().add(QueryChanged(v)),
+              inputFormatters: [Formatters.max(60)],
+              onChanged: _typed,
               decoration: const InputDecoration(hintText: 'Search name, city, interest', prefixIcon: Icon(Icons.search_rounded)),
             ),
           ),
@@ -228,17 +232,20 @@ class _SearchRowState extends State<_SearchRow> {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner({required this.male});
-  final bool male;
+  const _Banner({required this.me});
+  final Profile me;
 
   @override
   Widget build(BuildContext context) {
-    final member = context.watch<MembershipBloc>().state.isMember;
-    final me = context.watch<SessionBloc>().state.me;
-    final repo = context.read<ProfileRepository>();
-    final inviters = male ? const <String>{} : context.watch<InvitationBloc>().state.scopeFor(me) ?? const <String>{};
-    final used = context.watch<InvitationBloc>().state.involving('me_m').length;
-    final left = (kFreeInvitations - used).clamp(0, kFreeInvitations);
+    final member = context.watch<MembershipCubit>().state.data?.isMember ?? false;
+    final invitations = context.watch<InvitationsCubit>().state.data ?? const <Invitation>[];
+    final male = me.gender == Gender.male;
+    final inviters = [
+      if (!male)
+        for (final i in invitations)
+          if (i.toId == me.id && i.live && i.profile != null) i.profile!,
+    ];
+    final left = (kFreeInvitations - invitations.where((i) => i.fromId == me.id).length).clamp(0, kFreeInvitations);
     final (title, sub) = !male
         ? (me.gender == Gender.female ? 'Free for women' : 'Free for you', 'You decide who gets to talk to you.')
         : member
@@ -286,8 +293,7 @@ class _Banner extends StatelessWidget {
                 bottom: 12,
                 child: Row(
                   children: [
-                    for (final id in inviters.take(4))
-                      Align(widthFactor: .7, child: Avatar(repo.byId(id).photo, size: 34, label: repo.byId(id).name)),
+                    for (final p in inviters.take(4)) Align(widthFactor: .7, child: Avatar(p.photo, size: 34, label: p.name)),
                   ],
                 ),
               ),
@@ -328,7 +334,7 @@ String? inviteLabel(Invitation? i) => switch (i?.status) {
 };
 
 void openProfile(BuildContext context, Profile p, String heroTag) =>
-    Navigator.pushNamed(context, Routes.detail, arguments: DetailArgs(p.id, heroTag));
+    Navigator.pushNamed(context, Routes.detailOf(p.id), arguments: DetailArgs(heroTag: heroTag));
 
 Widget _photoShade() => const DecoratedBox(
   decoration: BoxDecoration(
@@ -343,7 +349,8 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final me = context.watch<SessionBloc>().state.me;
-    final inv = context.watch<InvitationBloc>().state.between(me.id, p.id);
+    context.watch<InvitationsCubit>();
+    final inv = context.read<InvitationsCubit>().withMember(p.id);
     final tag = 'home-${p.id}';
     final received = inv != null && inv.toId == me.id;
     final view = !me.gender.canInvite || received;

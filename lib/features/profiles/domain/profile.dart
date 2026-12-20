@@ -17,35 +17,68 @@ enum Verification { none, pending, verified }
 class Profile extends Equatable {
   const Profile({
     required this.id,
-    required this.name,
-    required this.age,
     required this.gender,
-    required this.city,
-    required this.profession,
-    required this.education,
-    required this.height,
-    required this.maritalStatus,
-    required this.about,
-    required this.interests,
-    required this.photos,
-    this.verification = Verification.verified,
-    this.online = false,
+    this.name = '',
+    this.age = 18,
+    this.birthDate,
+    this.city = '',
+    this.latitude,
+    this.longitude,
+    this.profession = '',
+    this.education = '',
+    this.heightCm = 170,
+    this.maritalStatus = '',
+    this.about = '',
+    this.interests = const [],
+    this.photos = const [],
     this.lookingFor = const [],
     this.traits = const {},
+    this.verification = Verification.none,
+    this.online = false,
+    this.telegram,
   });
 
-  final String id, name, city, profession, education, height, maritalStatus, about;
-  final int age;
+  factory Profile.fromJson(Map<String, dynamic> j) => Profile(
+    id: j['id'] as String,
+    gender: Gender.values.byName(j['gender'] as String),
+    name: j['name'] as String? ?? '',
+    age: j['age'] as int? ?? 18,
+    birthDate: j['birth_date'] == null ? null : DateTime.parse(j['birth_date'] as String),
+    city: j['city'] as String? ?? '',
+    latitude: (j['latitude'] as num?)?.toDouble(),
+    longitude: (j['longitude'] as num?)?.toDouble(),
+    profession: j['profession'] as String? ?? '',
+    education: j['education'] as String? ?? '',
+    heightCm: j['height_cm'] as int? ?? 170,
+    maritalStatus: j['marital_status'] as String? ?? '',
+    about: j['about'] as String? ?? '',
+    interests: _strings(j['interests']),
+    photos: _strings(j['photos']),
+    lookingFor: _strings(j['looking_for']),
+    traits: {for (final e in (j['traits'] as Map? ?? const {}).entries) e.key as String: _strings(e.value)},
+    verification: Verification.values.byName(j['verification_status'] as String? ?? 'none'),
+    online: j['is_online'] as bool? ?? false,
+    telegram: j['telegram_username'] as String?,
+  );
+
+  static List<String> _strings(Object? v) => [for (final s in v as List? ?? const []) s as String];
+
+  final String id, name, city, profession, education, maritalStatus, about;
   final Gender gender;
+  final int age, heightCm;
+  final DateTime? birthDate;
+  final double? latitude, longitude;
   final List<String> interests, photos, lookingFor;
 
   /// Optional details such as body type or languages, keyed by category.
   final Map<String, List<String>> traits;
   final Verification verification;
   final bool online;
+  final String? telegram;
 
   String get photo => photos.isEmpty ? '' : photos.first;
   String get firstName => name.split(' ').first;
+  String get height => '$heightCm cm';
   bool get verified => verification == Verification.verified;
 
   /// Profile strength, 0..1.
@@ -57,7 +90,6 @@ class Profile extends Equatable {
       city.isNotEmpty,
       profession.isNotEmpty,
       education.isNotEmpty,
-      height.isNotEmpty,
       maritalStatus.isNotEmpty,
       about.trim().length >= 10,
       interests.length >= 3,
@@ -67,58 +99,75 @@ class Profile extends Equatable {
     return checks.where((c) => c).length / checks.length;
   }
 
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'gender': gender.name,
+    'name': name,
+    'age': age,
+    'birth_date': birthDate?.toIso8601String().split('T').first,
+    'city': city,
+    'latitude': latitude,
+    'longitude': longitude,
+    'profession': profession,
+    'education': education,
+    'height_cm': heightCm,
+    'marital_status': maritalStatus,
+    'about': about,
+    'interests': interests,
+    'photos': photos,
+    'looking_for': lookingFor,
+    'traits': traits,
+    'verification_status': verification.name,
+    'is_online': online,
+    'telegram_username': telegram,
+  };
+
   Profile copyWith({
+    Gender? gender,
     String? name,
     int? age,
+    DateTime? birthDate,
     String? city,
+    double? latitude,
+    double? longitude,
     String? profession,
     String? education,
-    String? height,
-    
+    int? heightCm,
     String? maritalStatus,
     String? about,
     List<String>? interests,
     List<String>? photos,
-    Verification? verification,
     List<String>? lookingFor,
     Map<String, List<String>>? traits,
+    Verification? verification,
+    String? Function()? telegram,
   }) => Profile(
     id: id,
-    gender: gender,
     online: online,
+    gender: gender ?? this.gender,
     name: name ?? this.name,
     age: age ?? this.age,
+    birthDate: birthDate ?? this.birthDate,
     city: city ?? this.city,
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
     profession: profession ?? this.profession,
     education: education ?? this.education,
-    height: height ?? this.height,
+    heightCm: heightCm ?? this.heightCm,
     maritalStatus: maritalStatus ?? this.maritalStatus,
     about: about ?? this.about,
     interests: interests ?? this.interests,
     photos: photos ?? this.photos,
-    verification: verification ?? this.verification,
     lookingFor: lookingFor ?? this.lookingFor,
     traits: traits ?? this.traits,
+    verification: verification ?? this.verification,
+    telegram: telegram == null ? this.telegram : telegram(),
   );
 
   @override
   List<Object?> get props => [
-    id,
-    name,
-    age,
-    gender,
-    city,
-    profession,
-    education,
-    height,
-    maritalStatus,
-    about,
-    interests,
-    photos,
-    verification,
-    online,
-    lookingFor,
-    traits,
+    id, gender, name, age, birthDate, city, latitude, longitude, profession, education, heightCm, maritalStatus, about,
+    interests, photos, lookingFor, traits, verification, online, telegram,
   ];
 }
 
@@ -130,12 +179,21 @@ class ProfileFilter extends Equatable {
 
   bool get isActive => this != const ProfileFilter();
 
+  Map<String, String> toQuery() => {
+    'min_age': '$minAge',
+    'max_age': '$maxAge',
+    'city': ?city,
+    'education': ?education,
+    'profession': ?profession,
+    if (verifiedOnly) 'verified_only': 'true',
+  };
+
   bool matches(Profile p, String query) {
     final q = query.trim().toLowerCase();
     if (q.isNotEmpty && !'${p.name} ${p.city} ${p.profession} ${p.interests.join(' ')}'.toLowerCase().contains(q)) return false;
     return p.age >= minAge &&
         p.age <= maxAge &&
-        (city == null || p.city == city) &&
+        (city == null || p.city.toLowerCase() == city!.toLowerCase()) &&
         (education == null || p.education == education) &&
         (profession == null || p.profession == profession) &&
         (!verifiedOnly || p.verified);
@@ -143,10 +201,4 @@ class ProfileFilter extends Equatable {
 
   @override
   List<Object?> get props => [minAge, maxAge, city, education, profession, verifiedOnly];
-}
-
-abstract class ProfileRepository {
-  Future<List<Profile>> fetchAll();
-  Profile byId(String id);
-  Profile me(Gender gender);
 }

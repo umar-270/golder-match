@@ -1,11 +1,13 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../../app/routes.dart';
 import '../../../../core/constants.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/async_view.dart';
 import '../../../../core/widgets/widgets.dart';
+import '../session_bloc.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -14,10 +16,7 @@ class SplashPage extends StatefulWidget {
 }
 
 class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2500))
-    ..forward().whenComplete(() {
-      if (mounted) Navigator.pushReplacementNamed(context, Routes.welcome);
-    });
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 2500))..forward();
 
   Animation<double> _part(double from, double to) => CurvedAnimation(parent: _c, curve: Interval(from, to, curve: Curves.easeOutCubic));
 
@@ -55,11 +54,11 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
             const SizedBox(height: 16),
             FadeTransition(
               opacity: _tagline,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20),
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(AppInfo.tagline, style: const TextStyle(color: AppColors.peach, fontSize: 16, letterSpacing: 2)),
+                  child: Text(AppInfo.tagline, style: TextStyle(color: AppColors.peach, fontSize: 16, letterSpacing: 2)),
                 ),
               ),
             ),
@@ -108,7 +107,7 @@ class _WelcomePageState extends State<WelcomePage> with SingleTickerProviderStat
   void _leave() {
     if (!mounted || _left) return;
     _left = true;
-    Navigator.pushReplacementNamed(context, Routes.onboarding);
+    context.read<SessionBloc>().add(IntroFinished());
   }
 
   void _tap() {
@@ -232,12 +231,12 @@ class _VerifiedSlide extends StatelessWidget {
           const SizedBox(height: 14),
           FittedBox(fit: BoxFit.scaleDown, child: Text(AppInfo.name, style: brandName(42))),
           const Spacer(),
-          FadeSlideIn(
+          const FadeSlideIn(
             child: Column(
-              children: const [
+              children: [
                 HeartDivider(width: 290, center: Icon(Icons.verified_user_outlined, color: AppColors.gold, size: 40)),
                 SizedBox(height: 12),
-                Text('100% Verified Members', style: TextStyle(color: AppColors.gold, fontSize: 15)),
+                Text('Verified Members', style: TextStyle(color: AppColors.gold, fontSize: 15)),
               ],
             ),
           ),
@@ -245,5 +244,16 @@ class _VerifiedSlide extends StatelessWidget {
         ],
       ),
     ),
+  );
+}
+
+/// The stored session could not be checked, usually with no connection.
+class StartFailedPage extends StatelessWidget {
+  const StartFailedPage({super.key, required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(child: ErrorRetry(message: message, onRetry: () => context.read<SessionBloc>().add(SessionStarted()))),
   );
 }

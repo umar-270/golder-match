@@ -4,13 +4,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../app/routes.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
-import '../../../membership/presentation/membership_bloc.dart';
+import '../../../auth/presentation/session_bloc.dart';
+import '../../../membership/presentation/membership_cubit.dart';
 import '../../../profiles/domain/profile.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
 import 'menu_card.dart';
-
-const _countries = {'Karachi': 'PK', 'Lahore': 'PK', 'Islamabad': 'PK', 'Dubai': 'AE', 'Delhi': 'IN', 'Mumbai': 'IN'};
 
 /// Photo, completion and membership at the top of the Profile tab.
 class ProfileSummary extends StatelessWidget {
@@ -19,7 +17,7 @@ class ProfileSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final me = context.watch<SessionBloc>().state.me;
-    final member = context.watch<MembershipBloc>().state.isMember;
+    final member = context.watch<MembershipCubit>().state.data?.isMember ?? false;
     void go(String route) => Navigator.pushNamed(context, route);
 
     return Column(
@@ -61,7 +59,7 @@ class ProfileSummary extends StatelessWidget {
                       const Icon(Icons.location_on_outlined, size: 17, color: AppColors.muted),
                       const SizedBox(width: 4),
                       Flexible(
-                        child: Text('${me.city}, ${_countries[me.city] ?? ''}', overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.muted)),
+                        child: Text(me.city, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.muted)),
                       ),
                     ],
                   ),
@@ -95,7 +93,7 @@ class ProfileSummary extends StatelessWidget {
                 const Shine(child: CrownIcon(size: 30)),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(switch (context.watch<SessionBloc>().state.gender) {
+                  child: Text(switch (me.gender) {
                     Gender.female => 'Free for women',
                     Gender.lgbtq => 'Free for you',
                     Gender.male => member ? 'Premium Member' : 'Go Premium',

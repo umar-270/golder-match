@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../app/routes.dart';
 import '../../../core/constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../discover/presentation/pages/detail_page.dart';
+import '../../safety/presentation/report_sheet.dart';
 
 class HelpPage extends StatelessWidget {
   const HelpPage({super.key});
@@ -19,7 +20,7 @@ class HelpPage extends StatelessWidget {
     ('Who can see my full profile?', 'Only people connected to you by an invitation. Others see a limited preview.'),
     ('Is Golden Match free for women?', 'Yes. Every feature is free for women. Men choose a membership plan after their free invitations.'),
     ('When does chat unlock?', 'Only after a woman accepts an invitation.'),
-    ('How does verification work?', 'You submit a selfie and an ID. In this demo the badge appears after a few seconds.'),
+    ('How does verification work?', 'You take a selfie and our team reviews it. The badge appears once it is approved.'),
   ];
 
   @override
@@ -70,16 +71,7 @@ class HelpPage extends StatelessWidget {
             onTap: () => showReportSheet(context, 'a problem'),
           ),
           const SizedBox(height: 10),
-          AppButton(
-            'Contact support',
-            icon: Icons.support_agent_rounded,
-            onTap: () => showSuccess(
-              context,
-              title: 'We are here',
-              message: 'Write to ${AppInfo.supportEmail}. This demo address does not receive mail.',
-              button: 'Close',
-            ),
-          ),
+          AppButton('Contact support', icon: Icons.support_agent_rounded, onTap: () => Navigator.pushNamed(context, Routes.support)),
           const SectionTitle('FAQ'),
           for (final (q, a) in _faq)
             Padding(

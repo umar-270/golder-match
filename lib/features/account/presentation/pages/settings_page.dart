@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../app/dependencies.dart';
+import '../../../../core/services/permission_service.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/device_actions.dart';
 import '../../../../core/widgets/widgets.dart';
 import '../../../profiles/domain/profile.dart';
-import '../bloc/settings_bloc.dart';
+import '../../../safety/presentation/blocked_cubit.dart';
+import '../../../settings/domain/settings.dart';
+import '../../../settings/presentation/settings_cubit.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -21,17 +26,27 @@ class SettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.watch<SettingsBloc>().state;
-    final repo = context.read<ProfileRepository>();
-    void change(SettingsState next) => context.read<SettingsBloc>().add(SettingsChanged(next));
-    Widget toggle(IconData icon, String title, String sub, bool value, SettingsState Function(bool) update) => SwitchListTile(
+    final s = context.watch<SettingsCubit>().state;
+    final blocked = context.watch<BlockedCubit>().state.data ?? const <Profile>[];
+    Future<void> change(Settings next) async {
+      final error = await context.read<SettingsCubit>().change(next);
+      if (context.mounted && error != null) showToast(context, error, icon: Icons.error_outline_rounded);
+    }
+
+    Widget toggle(IconData icon, String title, String sub, bool value, Settings Function(bool) update) => SwitchListTile(
       secondary: Icon(icon, color: AppColors.peach),
       title: Text(title),
       subtitle: Text(sub, style: const TextStyle(fontSize: 12)),
       value: value,
       onChanged: (v) => change(update(v)),
     );
-    Widget choice(IconData icon, String title, String value, List<String> options, SettingsState Function(String) update) => ListTile(
+    /// A push preference also needs the system's permission.
+    Future<void> push(bool on, Settings next) async {
+      if (on && !await ensurePermission(context, AppPermission.notifications)) return;
+      if (context.mounted) await change(next);
+    }
+
+    Widget choice(IconData icon, String title, String value, List<String> options, Settings Function(String) update) => ListTile(
       leading: Icon(icon, color: AppColors.peach),
       title: Text(title),
       subtitle: Text(value, style: const TextStyle(fontSize: 12)),
@@ -66,62 +81,52 @@ class SettingsPage extends StatelessWidget {
                 s.showOnline,
                 (v) => s.copyWith(showOnline: v),
               ),
-              choice(Icons.how_to_reg_outlined, 'Who can invite me', s.whoCanInvite, const [
-                'Everyone',
-                'Verified members',
-                'Members with a plan',
-                'Nobody',
-              ], (v) => s.copyWith(whoCanInvite: v)),
+              choice(Icons.how_to_reg_outlined, 'Who can invite me', s.whoCanInvite, kWhoCanInvite, (v) => s.copyWith(whoCanInvite: v)),
             ]),
             const SectionTitle('Notifications'),
             _group([
-              toggle(
-                Icons.mail_outline_rounded,
-                'Invitations',
-                'Push alerts for invitations',
-                s.pushInvites,
-                (v) => s.copyWith(pushInvites: v),
+              SwitchListTile(
+                secondary: const Icon(Icons.mail_outline_rounded, color: AppColors.peach),
+                title: const Text('Invitations'),
+                subtitle: const Text('Push alerts for invitations', style: TextStyle(fontSize: 12)),
+                value: s.pushInvitations,
+                onChanged: (v) => push(v, s.copyWith(pushInvitations: v)),
               ),
-              toggle(
-                Icons.chat_bubble_outline_rounded,
-                'Messages',
-                'Push alerts for new messages',
-                s.pushMessages,
-                (v) => s.copyWith(pushMessages: v),
+              SwitchListTile(
+                secondary: const Icon(Icons.chat_bubble_outline_rounded, color: AppColors.peach),
+                title: const Text('Messages'),
+                subtitle: const Text('Push alerts for new messages', style: TextStyle(fontSize: 12)),
+                value: s.pushMessages,
+                onChanged: (v) => push(v, s.copyWith(pushMessages: v)),
               ),
-              toggle(
-                Icons.alternate_email_rounded,
-                'Email updates',
-                'Occasional news and tips',
-                s.emailUpdates,
-                (v) => s.copyWith(emailUpdates: v),
+              toggle(Icons.alternate_email_rounded, 'Email updates', 'Occasional news and tips', s.emailUpdates, (v) => s.copyWith(emailUpdates: v)),
+              ListTile(
+                leading: const Icon(Icons.settings_outlined, color: AppColors.peach),
+                title: const Text('System permissions'),
+                subtitle: const Text('Camera, photos, location, notifications', style: TextStyle(fontSize: 12)),
+                trailing: const Icon(Icons.open_in_new_rounded),
+                onTap: () => context.read<Dependencies>().permissions.openSettings(),
               ),
             ]),
             const SectionTitle('Blocked users'),
             _group([
-              if (s.blocked.isEmpty)
+              if (blocked.isEmpty)
                 const ListTile(
                   leading: Icon(Icons.shield_outlined, color: AppColors.success),
                   title: Text('You have not blocked anyone'),
                 ),
-              for (final id in s.blocked)
+              for (final p in blocked)
                 ListTile(
-                  leading: Avatar(repo.byId(id).photo, size: 40, label: repo.byId(id).name),
-                  title: Text(repo.byId(id).name),
+                  leading: Avatar(p.photo, size: 40, label: p.name),
+                  title: Text(p.name),
                   trailing: TextButton(
-                    onPressed: () => context.read<SettingsBloc>().add(ProfileUnblocked(id)),
+                    onPressed: () async {
+                      final error = await context.read<BlockedCubit>().unblock(p.id);
+                      if (context.mounted && error != null) showToast(context, error, icon: Icons.error_outline_rounded);
+                    },
                     child: const Text('Unblock'),
                   ),
                 ),
-            ]),
-            const SectionTitle('General'),
-            _group([
-              choice(Icons.language_rounded, 'Language (preview)', s.language, const [
-                'English',
-                'اردو',
-                'हिन्दी',
-                'العربية',
-              ], (v) => s.copyWith(language: v)),
             ]),
           ],
         ),

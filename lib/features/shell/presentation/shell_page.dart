@@ -3,15 +3,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../account/presentation/bloc/settings_bloc.dart';
 import '../../account/presentation/pages/about_me_view.dart';
 import '../../account/presentation/pages/profile_tab.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
-import '../../chat/presentation/chat_bloc.dart';
+import '../../auth/presentation/session_bloc.dart';
 import '../../chat/presentation/chats_page.dart';
+import '../../chat/presentation/matches_cubit.dart';
 import '../../discover/presentation/pages/home_tab.dart';
 import '../../invitations/domain/invitation.dart';
-import '../../invitations/presentation/invitation_bloc.dart';
+import '../../invitations/presentation/invitations_cubit.dart';
 import '../../invitations/presentation/invitations_tab.dart';
 
 class TabSelected {
@@ -29,8 +28,8 @@ class ShellPage extends StatelessWidget {
   const ShellPage({super.key});
 
   @override
-  Widget build(BuildContext context) => BlocProvider(
-    create: (_) => NavBloc(),
+  Widget build(BuildContext context) => MultiBlocProvider(
+    providers: [BlocProvider(create: (_) => NavBloc()), BlocProvider(create: (_) => LayoutCubit())],
     child: BlocBuilder<NavBloc, int>(
       builder: (context, index) {
         // Index 4 is Chats: reached from Invitations, with no item of its own.
@@ -84,12 +83,10 @@ class _NavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final me = context.watch<SessionBloc>().state.me;
-    final invites = context.watch<InvitationBloc>().state;
-    final unread = context.watch<ChatBloc>().state.unread;
-    final mine = invites.visibleTo(me.id, context.watch<SettingsBloc>().state.blocked);
-    final waiting = mine.where((i) => i.toId == me.id && i.status == InviteStatus.pending && !i.expired).length;
-    final chats = mine.where((i) => i.status == InviteStatus.accepted).fold(0, (sum, i) => sum + (unread[i.key] ?? 0));
-    final badges = [0, waiting + chats, 0, 0];
+    final invites = context.watch<InvitationsCubit>().state.data ?? const <Invitation>[];
+    final waiting = invites.where((i) => i.toId == me.id && i.status == InviteStatus.pending && !i.expired).length;
+    context.watch<MatchesCubit>();
+    final badges = [0, waiting + context.read<MatchesCubit>().unread, 0, 0];
 
     return DecoratedBox(
       decoration: BoxDecoration(

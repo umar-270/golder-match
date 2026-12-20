@@ -1,6 +1,7 @@
 class AppInfo {
   static const name = 'Golden Match';
   static const tagline = 'Private. Exclusive. Yours.';
+  // TODO: set the real support address before release.
   static const supportEmail = 'care@goldenmatch.example';
 }
 
@@ -17,6 +18,9 @@ const kTraits = <String, (bool, List<String>)>{
   'Kids': (false, ['None', '1', '2', '3+']),
   'Net worth': (false, ['Prefer not to say', 'Under \$50k', '\$50k-\$200k', '\$200k+']),
 };
+/// Invitations a man may send without a plan.
+const kFreeInvitations = 8;
+
 const kAppVersion = '1.0.0 (1)';
 const kCities = ['Karachi', 'Lahore', 'Islamabad', 'Dubai', 'Delhi', 'Mumbai'];
 const kEducation = ["Bachelor's", "Master's", 'MBA', 'MBBS', 'PhD', 'Professional Diploma'];

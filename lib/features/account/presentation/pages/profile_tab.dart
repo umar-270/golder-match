@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../../app/app.dart';
+import '../../../../app/dependencies.dart';
 import '../../../../app/routes.dart';
 import '../../../../core/constants.dart';
+import '../../../../core/errors.dart';
+import '../../../../core/services/permission_service.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/device_actions.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
-import '../../../profiles/presentation/profile_widgets.dart';
+import '../../../auth/presentation/session_bloc.dart';
 import '../../../shell/presentation/shell_page.dart';
-import 'location_prompt.dart';
+import 'delete_account_dialog.dart';
 import 'menu_card.dart';
 import 'profile_summary.dart';
 
@@ -17,31 +19,44 @@ import 'profile_summary.dart';
 class ProfileTab extends StatelessWidget {
   const ProfileTab({super.key});
 
-  Future<void> _resetLocation(BuildContext context) async {
-    final ok = await confirm(context, title: 'Reset location?', message: 'Golden Match will ask for your location again.', yes: 'Reset');
-    if (!ok || !context.mounted) return;
+  Future<void> _updateLocation(BuildContext context) async {
+    final deps = context.read<Dependencies>();
     final session = context.read<SessionBloc>();
-    session.add(PermissionsChanged(location: false));
-    final allowed = await askLocation(context);
-    if (!context.mounted) return;
-    session.add(PermissionsChanged(location: allowed));
-    if (allowed) session.add(ProfileSaved(session.state.me.copyWith(city: 'Karachi')));
-    showToast(context, allowed ? 'Location updated: Karachi (demo)' : 'Location is switched off', icon: Icons.my_location_rounded);
+    if (!await ensurePermission(context, AppPermission.location) || !context.mounted) return;
+    showToast(context, 'Finding your location…', icon: Icons.my_location_rounded);
+    try {
+      final fix = await deps.location.current();
+      final saved = await deps.profiles.save(
+        session.state.me.copyWith(latitude: fix.latitude, longitude: fix.longitude, city: fix.city.isEmpty ? null : fix.city),
+      );
+      session.add(ProfileChanged(saved));
+      if (context.mounted) showToast(context, 'Location updated: ${saved.city}', icon: Icons.my_location_rounded);
+    } catch (e) {
+      if (context.mounted) showToast(context, errorText(e), icon: Icons.location_off_rounded);
+    }
   }
 
   Future<void> _logOut(BuildContext context) async {
+    final session = context.read<SessionBloc>();
     final yes = await confirm(context, title: 'Log out?', message: 'You can sign back in at any time.', yes: 'Log out');
-    if (yes && context.mounted) Navigator.pushNamedAndRemoveUntil(context, Routes.login, (_) => false);
+    if (yes) session.add(LoggedOut());
   }
 
   Future<void> _delete(BuildContext context) async {
-    final yes = await confirm(context, title: 'Delete my profile?', message: 'Your demo profile, matches and messages will be erased.', yes: 'Delete');
-    if (yes && context.mounted) GoldenMatchApp.reset(context);
+    final deps = context.read<Dependencies>();
+    final session = context.read<SessionBloc>();
+    if (!await confirmAccountDeletion(context)) return;
+    try {
+      await deps.auth.deleteAccount();
+      session.add(AccountDeleted());
+    } catch (e) {
+      if (context.mounted) showToast(context, errorText(e), icon: Icons.error_outline_rounded);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final session = context.watch<SessionBloc>().state;
+    final user = context.watch<SessionBloc>().state.user;
     void go(String route) => Navigator.pushNamed(context, route);
     final items = <(IconData, String, VoidCallback)>[
       (Icons.account_circle_outlined, 'My Profile', () => go(Routes.myProfile)),
@@ -53,7 +68,7 @@ class ProfileTab extends StatelessWidget {
       (Icons.send_outlined, 'Telegram', () => go(Routes.telegram)),
       (Icons.verified_user_outlined, 'ID verification', () => go(Routes.verification)),
       (Icons.settings_outlined, 'Preferences', () => go(Routes.settings)),
-      (Icons.my_location_rounded, 'Reset Location', () => _resetLocation(context)),
+      (Icons.my_location_rounded, 'Update Location', () => _updateLocation(context)),
       (Icons.computer_rounded, 'Login to web', () => go(Routes.webLogin)),
       (Icons.menu_book_outlined, 'How To Use', () => go(Routes.howTo)),
       (Icons.privacy_tip_outlined, 'Privacy Policy', () => go(Routes.privacy)),
@@ -71,15 +86,13 @@ class ProfileTab extends StatelessWidget {
         const BrandRow(),
         const ProfileSummary(),
         const SizedBox(height: 14),
-        const RoleSwitch(),
-        const SizedBox(height: 14),
         MenuCard(
           [for (final (icon, title, onTap) in items) (Icon(icon), title, onTap)],
           danger: const {'Delete My Profile'},
         ),
         const SizedBox(height: 8),
         Text(
-          '${session.contact}\n${AppInfo.name} $kAppVersion',
+          '${user?.identifier ?? ''}\n${AppInfo.name} $kAppVersion',
           textAlign: TextAlign.center,
           style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.6),
         ),

@@ -6,20 +6,17 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../app/routes.dart';
 import '../../../core/constants.dart';
+import '../../../core/errors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/validation/validators.dart';
+import '../../../core/widgets/device_actions.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
 import '../../invitations/domain/invitation.dart';
-import '../../invitations/presentation/invitation_bloc.dart';
-import '../../membership/presentation/membership_bloc.dart';
-import '../../notifications/domain/app_notification.dart';
-import '../../notifications/presentation/notification_bloc.dart';
-import '../../shortlist/presentation/shortlist_bloc.dart';
+import '../../invitations/presentation/invitations_cubit.dart';
+import '../../shortlist/presentation/shortlist_cubit.dart';
 import '../domain/profile.dart';
 
 export 'trait_fields.dart';
-
-const kFreeInvitations = 8;
 
 const kInterests = <String, IconData>{
   'Travel': Icons.flight_takeoff_rounded,
@@ -64,15 +61,16 @@ class ShortlistButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final saved = context.select((ShortlistBloc b) => b.state.contains(id));
+    final saved = context.select((ShortlistCubit c) => c.contains(id));
     return Semantics(
       button: true,
       label: saved ? 'Remove from shortlist' : 'Add to shortlist',
       child: Pressable(
         scale: .85,
-        onTap: () {
-          context.read<ShortlistBloc>().add(ShortlistToggled(id));
-          showToast(context, saved ? 'Removed from shortlist' : 'Saved to shortlist', icon: Icons.favorite_rounded);
+        onTap: () async {
+          final error = await context.read<ShortlistCubit>().toggle(id);
+          if (!context.mounted) return;
+          showToast(context, error ?? (saved ? 'Removed from shortlist' : 'Saved to shortlist'), icon: Icons.favorite_rounded);
         },
         child: Container(
           width: size,
@@ -97,30 +95,26 @@ class ShortlistButton extends StatelessWidget {
   }
 }
 
-/// Sends an invitation, enforcing the free allowance for men without a plan.
+/// Asks for a note and sends the invitation.
 Future<void> sendInvitation(BuildContext context, Profile to) async {
-  final me = context.read<SessionBloc>().state.me;
-  final invitations = context.read<InvitationBloc>();
-  final member = context.read<MembershipBloc>().state.isMember;
-  if (me.gender == Gender.male && !member && invitations.state.involving(me.id).length >= kFreeInvitations) {
-    final upgrade = await confirm(
-      context,
-      title: 'Free invitations used',
-      message: 'Choose a membership plan to keep sending invitations.',
-      yes: 'View plans',
-    );
-    if (upgrade && context.mounted) Navigator.pushNamed(context, Routes.membership);
-    return;
-  }
+  final invitations = context.read<InvitationsCubit>();
   final note = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     builder: (_) => _NoteSheet(to),
   );
-  if (note == null || !context.mounted) return;
-  invitations.add(InvitationSent(me.id, to.id, note.trim()));
-  await showSuccess(context, title: 'Invitation sent', message: '${to.firstName} will be notified. Chat unlocks if they accept.');
+  if (note == null) return;
+  final error = await invitations.send(to.id, note);
+  if (!context.mounted) return;
+  if (error == null) {
+    await showSuccess(context, title: 'Invitation sent', message: '${to.firstName} will be notified. Chat unlocks if they accept.');
+  } else if (invitations.lastError case AppException(code: 'invite_limit')) {
+    final upgrade = await confirm(context, title: 'Free invitations used', message: 'Choose a membership plan to keep sending invitations.', yes: 'View plans');
+    if (upgrade && context.mounted) Navigator.pushNamed(context, Routes.membership);
+  } else {
+    showToast(context, error, icon: Icons.error_outline_rounded);
+  }
 }
 
 class _NoteSheet extends StatefulWidget {
@@ -154,7 +148,7 @@ class _NoteSheetState extends State<_NoteSheet> {
           TextField(
             controller: _note,
             maxLines: 3,
-            maxLength: 160,
+            maxLength: Invitation.noteMax,
             textCapitalization: TextCapitalization.sentences,
             decoration: const InputDecoration(hintText: 'Add a respectful note (optional)'),
           ),
@@ -166,63 +160,30 @@ class _NoteSheetState extends State<_NoteSheet> {
   );
 }
 
-void respondToInvitation(BuildContext context, Invitation inv, Profile other, {required bool accept, bool simulated = false}) {
-  context.read<InvitationBloc>().add(InvitationResponded(inv, accept: accept));
-  if (!accept) {
+Future<void> respondToInvitation(BuildContext context, Invitation inv, Profile other, {required bool accept}) async {
+  final error = await context.read<InvitationsCubit>().respond(inv, accept: accept);
+  if (!context.mounted) return;
+  if (error != null) {
+    showToast(context, error, icon: Icons.error_outline_rounded);
+  } else if (accept) {
+    await showSuccess(context, title: 'It is a match', message: 'You and ${other.firstName} can now chat.', button: 'Lovely');
+  } else {
     showToast(context, 'Invitation declined politely', icon: Icons.close_rounded);
-    return;
   }
-  context.read<NotificationBloc>().add(
-    NotificationAdded(
-      AppNotification(
-        type: NoticeType.accepted,
-        title: 'Invitation accepted',
-        body: 'You and ${other.firstName} are now matched. Chat is open.',
-        time: DateTime.now(),
-        forMen: simulated || other.gender == Gender.lgbtq,
-        forWomen: !simulated || other.gender == Gender.lgbtq,
-      ),
-    ),
-  );
-  showSuccess(context, title: 'It is a match', message: 'You and ${other.firstName} can now chat.', button: 'Lovely');
 }
 
 /// Grid of up to six photos with add, delete and main badge.
 class PhotoGrid extends StatelessWidget {
-  const PhotoGrid({super.key, required this.photos, required this.samples, required this.onChanged, this.label = ''});
-  final List<String> photos, samples;
+  const PhotoGrid({super.key, required this.photos, required this.onChanged, this.label = ''});
+  final List<String> photos;
   final String label;
   final ValueChanged<List<String>> onChanged;
 
-  void _add(BuildContext context) {
-    final free = samples.where((s) => !photos.contains(s)).toList();
-    if (free.isEmpty) return showToast(context, 'No more sample photos', icon: Icons.photo_outlined);
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 16),
-            Text('Add Photo', style: display(19)),
-            for (final (title, icon, camera) in const [
-              ('Upload from Gallery', Icons.photo_library_outlined, false),
-              ('Use Camera', Icons.photo_camera_outlined, true),
-            ])
-              ListTile(
-                leading: Icon(icon, color: AppColors.peach),
-                title: Text(title),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  final picked = await showDialog<String>(context: context, builder: (_) => _SamplePicker(free, camera: camera, label: label));
-                  if (picked != null) onChanged([...photos, picked]);
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
+  Future<void> _add(BuildContext context) async {
+    final source = await choosePhotoSource(context);
+    if (source == null || !context.mounted) return;
+    final picked = await takePhoto(context, source);
+    if (picked != null) onChanged([...photos, picked]);
   }
 
   @override
@@ -235,7 +196,7 @@ class PhotoGrid extends StatelessWidget {
     crossAxisSpacing: 10,
     childAspectRatio: 1.38,
     children: [
-      for (var i = 0; i < 6; i++)
+      for (var i = 0; i < Validators.maxPhotos; i++)
         AnimatedSwitcher(
           duration: const Duration(milliseconds: 300),
           child: i < photos.length
@@ -286,45 +247,6 @@ class PhotoGrid extends StatelessWidget {
                 ),
         ),
     ],
-  );
-}
-
-/// Stands in for the system gallery or camera.
-class _SamplePicker extends StatelessWidget {
-  const _SamplePicker(this.samples, {required this.camera, required this.label});
-  final List<String> samples;
-  final bool camera;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Dialog(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(camera ? 'Camera (demo)' : 'Gallery (demo)', style: display(18)),
-          const SizedBox(height: 14),
-          if (camera) ...[
-            SizedBox(height: 220, width: 200, child: ClipRRect(borderRadius: BorderRadius.circular(22), child: NetImage(samples.first, label: label))),
-            const SizedBox(height: 14),
-            AppButton('Take photo', icon: Icons.camera_rounded, onTap: () => Navigator.pop(context, samples.first)),
-          ] else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final s in samples)
-                  Pressable(
-                    onTap: () => Navigator.pop(context, s),
-                    child: ClipRRect(borderRadius: BorderRadius.circular(14), child: NetImage(s, label: label, width: 70, height: 84)),
-                  ),
-              ],
-            ),
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        ],
-      ),
-    ),
   );
 }
 
@@ -417,38 +339,6 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RingPainter old) => old.value != value;
-}
-
-/// Lets a demo user experience both sides of the invitation flow.
-class RoleSwitch extends StatelessWidget {
-  const RoleSwitch({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final gender = context.select((SessionBloc b) => b.state.gender);
-    return AppCard(
-      padding: const EdgeInsets.all(10),
-      child: Row(
-        children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 6),
-            child: Text('Demo view', style: TextStyle(color: AppColors.muted, fontSize: 12)),
-          ),
-          for (final (g, label, _) in const [
-            (Gender.male, 'Man', Icons.male_rounded),
-            (Gender.female, 'Woman', Icons.female_rounded),
-            (Gender.lgbtq, 'LGBTQ+', Icons.transgender_rounded),
-          ])
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Pill(label, selected: gender == g, onTap: () => context.read<SessionBloc>().add(GenderSwitched(g))),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }
 
 /// Time left to answer an invitation; refreshes itself.

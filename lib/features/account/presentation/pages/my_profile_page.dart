@@ -1,23 +1,22 @@
-import 'menu_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../../app/routes.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
-import '../../../membership/presentation/membership_bloc.dart';
+import '../../../auth/presentation/session_bloc.dart';
+import '../../../membership/presentation/membership_cubit.dart';
 import '../../../profiles/domain/profile.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
+import 'menu_card.dart';
 
 class MyProfilePage extends StatelessWidget {
   const MyProfilePage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final session = context.watch<SessionBloc>().state;
-    final me = session.me;
-    final plan = context.watch<MembershipBloc>().state.activePlan;
+    final me = context.watch<SessionBloc>().state.me;
+    final plan = context.watch<MembershipCubit>().state.data?.activePlan;
     final percent = (me.completion * 100).round();
     return Scaffold(
       appBar: AppBar(title: const Text('My Profile')),
@@ -79,7 +78,7 @@ class MyProfilePage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Membership status', style: TextStyle(color: AppColors.muted, fontSize: 12)),
-                    Text(!session.isMale ? (me.gender == Gender.female ? 'Free for women' : 'Free for you') : (plan == null ? 'Free plan' : '${plan.title} member'), style: display(16)),
+                    Text(me.gender != Gender.male ? (me.gender == Gender.female ? 'Free for women' : 'Free for you') : (plan == null ? 'Free plan' : '${plan.title} member'), style: display(16)),
                   ],
                 ),
               ),
@@ -92,7 +91,7 @@ class MyProfilePage extends StatelessWidget {
           'Preview as invited',
           tone: ButtonTone.outline,
           icon: Icons.visibility_outlined,
-          onTap: () => Navigator.pushNamed(context, Routes.detail, arguments: DetailArgs(me.id, '', true)),
+          onTap: () => Navigator.pushNamed(context, Routes.detailOf(me.id), arguments: const DetailArgs(preview: true)),
         ),
         const SizedBox(height: 10),
         AppButton('Shortlist', tone: ButtonTone.outline, icon: Icons.favorite_border_rounded, onTap: () => Navigator.pushNamed(context, Routes.shortlist)),

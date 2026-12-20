@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../services/photo_service.dart';
 import '../theme/app_theme.dart';
 import 'anim.dart';
 
@@ -43,6 +46,8 @@ class NetImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => url.startsWith('assets/')
       ? Image.asset(url, fit: fit, alignment: alignment, width: width, height: height)
+      : PhotoFiles.isLocal(url)
+      ? Image.file(File(PhotoFiles.path(url)), fit: fit, alignment: alignment, width: width, height: height, gaplessPlayback: true, errorBuilder: (_, _, _) => _placeholder())
       : !url.startsWith('http')
       ? _placeholder()
       : Image.network(

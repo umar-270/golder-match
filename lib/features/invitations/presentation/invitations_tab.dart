@@ -3,18 +3,19 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../app/routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/async_view.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
+import '../../auth/presentation/session_bloc.dart';
+import '../../chat/presentation/matches_cubit.dart';
+import '../../chat/presentation/matches_view.dart';
+import '../../chat/presentation/open_chat.dart';
+import '../../discover/presentation/discover_cubit.dart';
+import '../../notifications/presentation/notifications_cubit.dart';
 import '../../profiles/domain/profile.dart';
 import '../../profiles/presentation/profile_widgets.dart';
 import '../../shell/presentation/shell_page.dart';
 import '../domain/invitation.dart';
-import '../../account/presentation/bloc/settings_bloc.dart';
-import '../../chat/presentation/chat_bloc.dart';
-import '../../notifications/presentation/notification_bloc.dart';
-import '../../discover/presentation/bloc/discover_bloc.dart';
-import '../../matches/presentation/matches_tab.dart';
-import 'invitation_bloc.dart';
+import 'invitations_cubit.dart';
 
 /// Invitations, matches and chats in one place.
 class InvitationsTab extends StatelessWidget {
@@ -22,26 +23,33 @@ class InvitationsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final session = context.watch<SessionBloc>().state;
-    final me = session.me;
-    final canInvite = session.gender.canInvite;
-    final receives = session.gender != Gender.male;
-    final mine = context.watch<InvitationBloc>().state.visibleTo(me.id, context.watch<SettingsBloc>().state.blocked);
-    final everSent = mine.any((i) => i.fromId == me.id);
-    final sent = mine.where((i) => i.fromId == me.id && i.status != InviteStatus.accepted).toList();
-    final received = mine.where((i) => i.toId == me.id && i.status != InviteStatus.accepted).toList();
-    
-    Widget list(List<Invitation> items, Widget empty) => items.isEmpty
-        ? empty
-        : ListView.builder(
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
-            itemCount: items.length,
-            itemBuilder: (_, i) => FadeSlideIn(key: ValueKey(items[i].key), index: i, child: _InviteCard(items[i])),
-          );
+    final me = context.watch<SessionBloc>().state.me;
+    final canInvite = me.gender.canInvite;
+    final receives = me.gender != Gender.male;
 
-    final unreadChats = context.watch<ChatBloc>().state.unread;
-    final chatCount = mine.where((i) => i.status == InviteStatus.accepted).fold(0, (sum, i) => sum + (unreadChats[i.key] ?? 0));
-    final notices = context.watch<NotificationBloc>().state.where((n) => !n.read && (session.isMale ? n.forMen : n.forWomen)).length;
+    Widget list(bool outgoing, Widget Function(bool everSent) empty) => AsyncView<InvitationsCubit, List<Invitation>>(
+      builder: (context, all) {
+        final items = all.where((i) => (outgoing ? i.fromId : i.toId) == me.id && i.status != InviteStatus.accepted).toList();
+        return items.isEmpty
+            ? LayoutBuilder(
+                builder: (_, box) => SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  child: ConstrainedBox(constraints: BoxConstraints(minHeight: box.maxHeight), child: empty(all.any((i) => i.fromId == me.id))),
+                ),
+              )
+            : ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+                itemCount: items.length,
+                itemBuilder: (_, i) => FadeSlideIn(key: ValueKey(items[i].id), index: i, child: _InviteCard(items[i])),
+              );
+      },
+    );
+
+    context.watch<MatchesCubit>();
+    final chatCount = context.read<MatchesCubit>().unread;
+    context.watch<NotificationsCubit>();
+    final notices = context.read<NotificationsCubit>().unread;
 
     Widget action(String tooltip, IconData icon, int count, VoidCallback onTap) => Stack(
       clipBehavior: Clip.none,
@@ -52,7 +60,6 @@ class InvitationsTab extends StatelessWidget {
     );
 
     return DefaultTabController(
-      key: ValueKey(session.gender),
       length: 3,
       initialIndex: canInvite ? 0 : 1,
       child: Column(
@@ -86,16 +93,16 @@ class InvitationsTab extends StatelessWidget {
             child: TabBarView(
               children: [
                 list(
-                  sent,
-                  !canInvite
+                  true,
+                  (everSent) => !canInvite
                       ? const EmptyState(icon: Icons.send_outlined, title: 'Invitations come to you', message: 'Women receive invitations and choose who to accept.')
                       : everSent
                       ? const EmptyState(icon: Icons.send_outlined, title: 'Nothing waiting', message: 'Accepted invitations are under Accepted.')
                       : const _NoInvites(),
                 ),
                 list(
-                  received,
-                  receives
+                  false,
+                  (_) => receives
                       ? const EmptyState(icon: Icons.mail_outline_rounded, title: 'All caught up', message: 'New invitations will appear here.')
                       : const EmptyState(icon: Icons.mail_outline_rounded, title: 'You do the inviting', message: 'Men send invitations. Replies show under Accepted.'),
                 ),
@@ -115,8 +122,7 @@ class _NoInvites extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final gender = context.read<SessionBloc>().state.gender;
-    final people = context.watch<DiscoverBloc>().state.all.where((p) => p.gender == gender.seeks).take(3).toList();
+    final people = context.watch<DiscoverCubit>().state.data?.people.take(3).toList() ?? const <Profile>[];
 
     // Sides first, so the larger centre photo sits on top; each scales in after the last.
     Widget photo(int order, int person, double size, double left) => Positioned(
@@ -161,7 +167,7 @@ class _InviteCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final me = context.read<SessionBloc>().state.me;
-    final other = context.read<ProfileRepository>().byId(inv.partnerOf(me.id));
+    final other = inv.profile!;
     final outgoing = inv.fromId == me.id;
     var (status, color, icon) = switch (inv.status) {
       InviteStatus.pending => (outgoing ? 'Sent' : 'Pending', AppColors.warning, Icons.schedule_rounded),
@@ -175,7 +181,7 @@ class _InviteCard extends StatelessWidget {
       child: AppCard(
         padding: const EdgeInsets.all(14),
         onTap: () => me.gender.canInvite || inv.live
-            ? Navigator.pushNamed(context, Routes.detail, arguments: DetailArgs(other.id))
+            ? Navigator.pushNamed(context, Routes.detailOf(other.id))
             : showToast(context, 'This profile is no longer available', icon: Icons.lock_outline_rounded),
         child: Column(
           children: [
@@ -195,7 +201,7 @@ class _InviteCard extends StatelessWidget {
                           if (other.verified) const Padding(padding: EdgeInsets.only(left: 4), child: VerifiedBadge(size: 15)),
                         ],
                       ),
-                      Text('${other.city} · ${timeAgo(inv.time)}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                      Text('${other.city} · ${timeAgo(inv.sentAt)}', style: const TextStyle(color: AppColors.muted, fontSize: 12)),
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
@@ -228,16 +234,10 @@ class _InviteCard extends StatelessWidget {
                             'Withdraw',
                             height: 44,
                             tone: ButtonTone.outline,
-                            onTap: () => context.read<InvitationBloc>().add(InvitationWithdrawn(inv)),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: AppButton(
-                            'Demo: accept',
-                            height: 44,
-                            tone: ButtonTone.rose,
-                            onTap: () => respondToInvitation(context, inv, other, accept: true, simulated: true),
+                            onTap: () async {
+                              final error = await context.read<InvitationsCubit>().withdraw(inv);
+                              if (context.mounted && error != null) showToast(context, error, icon: Icons.error_outline_rounded);
+                            },
                           ),
                         ),
                       ]
@@ -263,7 +263,7 @@ class _InviteCard extends StatelessWidget {
                 'Open chat',
                 height: 44,
                 icon: Icons.chat_bubble_rounded,
-                onTap: () => Navigator.pushNamed(context, Routes.chat, arguments: other.id),
+                onTap: () => openChat(context, other.id),
               ),
             ],
           ],

@@ -6,13 +6,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/routes.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/widgets.dart';
-import '../../account/presentation/bloc/settings_bloc.dart';
-import '../../auth/presentation/bloc/session_bloc.dart';
-import '../../invitations/domain/invitation.dart';
-import '../../invitations/presentation/invitation_bloc.dart';
-import '../../profiles/domain/profile.dart';
 import '../../shell/presentation/shell_page.dart';
 import 'chat_list_tab.dart';
+import 'matches_cubit.dart';
 
 /// Conversations, shown inside the shell and reached from Invitations.
 class ChatsView extends StatelessWidget {
@@ -20,12 +16,7 @@ class ChatsView extends StatelessWidget {
 
   /// Start a message with one of your matches.
   void _compose(BuildContext context) {
-    final me = context.read<SessionBloc>().state.me;
-    final repo = context.read<ProfileRepository>();
-    final matches = [
-      for (final i in context.read<InvitationBloc>().state.visibleTo(me.id, context.read<SettingsBloc>().state.blocked))
-        if (i.status == InviteStatus.accepted) repo.byId(i.partnerOf(me.id)),
-    ];
+    final matches = context.read<MatchesCubit>().state.data ?? const [];
     if (matches.isEmpty) return showToast(context, 'Chat unlocks after an invitation is accepted', icon: Icons.lock_outline_rounded);
     showModalBottomSheet<void>(
       context: context,
@@ -35,13 +26,13 @@ class ChatsView extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           children: [
             Text('New message', textAlign: TextAlign.center, style: display(19)),
-            for (final p in matches)
+            for (final m in matches)
               ListTile(
-                leading: Avatar(p.photo, size: 44, label: p.name, ring: true),
-                title: Text(p.name),
+                leading: Avatar(m.profile.photo, size: 44, label: m.profile.name, ring: true),
+                title: Text(m.profile.name),
                 onTap: () {
                   Navigator.pop(ctx);
-                  Navigator.pushNamed(context, Routes.chat, arguments: p.id);
+                  Navigator.pushNamed(context, Routes.chatWith(m.id));
                 },
               ),
           ],

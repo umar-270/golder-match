@@ -24,6 +24,25 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Golden Match uses the camera for your verification selfie and profile photos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Golden Match needs your photos so you can add them to your profile and chats.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Golden Match uses your location to set your city and introduce you to people nearby.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.goldenmatch.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>goldenmatch</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

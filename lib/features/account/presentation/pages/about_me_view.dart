@@ -1,14 +1,14 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../../../app/dependencies.dart';
 import '../../../../app/routes.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/widgets.dart';
-import '../../../auth/presentation/bloc/session_bloc.dart';
+import '../../../auth/presentation/session_bloc.dart';
 import '../../../profiles/domain/profile.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
-import '../bloc/profile_draft_bloc.dart';
+import '../profile_edit_cubit.dart';
 
 /// The About Me form. Used as the shell tab and as a pushed page.
 class AboutMeView extends StatelessWidget {
@@ -17,12 +17,11 @@ class AboutMeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BlocProvider(
-    create: (c) => ProfileDraftBloc(c.read<SessionBloc>().state.me),
+    create: (c) => ProfileEditCubit(c.read<Dependencies>().profiles, c.read<SessionBloc>().state.me),
     child: BlocListener<SessionBloc, SessionState>(
-      // Reload when another member is shown or the saved answers change elsewhere.
-      listenWhen: (a, b) =>
-          a.me.id != b.me.id || a.me.height != b.me.height || !mapEquals(a.me.traits, b.me.traits) || !listEquals(a.me.lookingFor, b.me.lookingFor),
-      listener: (context, s) => context.read<ProfileDraftBloc>().add(ProfileDraftChanged(s.me)),
+      // Reload when the profile is saved elsewhere.
+      listenWhen: (a, b) => a.profile != b.profile,
+      listener: (context, s) => context.read<ProfileEditCubit>().change(s.me),
       child: _Form(onBack),
     ),
   );
@@ -32,17 +31,19 @@ class _Form extends StatelessWidget {
   const _Form(this.onBack);
   final VoidCallback onBack;
 
-  /// Writes only what this screen edits, so photos, filters and the rest are untouched.
-  void _save(BuildContext context) {
-    final draft = context.read<ProfileDraftBloc>().state;
+  Future<void> _save(BuildContext context) async {
     final session = context.read<SessionBloc>();
-    session.add(ProfileSaved(session.state.me.copyWith(height: draft.height, traits: draft.traits, lookingFor: draft.lookingFor)));
-    showSuccess(context, title: 'Saved', message: 'Your profile has been updated.', button: 'Done');
+    final result = await context.read<ProfileEditCubit>().save();
+    if (result.saved != null) session.add(ProfileChanged(result.saved!));
+    if (!context.mounted) return;
+    if (result.error != null) return showToast(context, result.error!, icon: Icons.error_outline_rounded);
+    await showSuccess(context, title: 'Saved', message: 'Your profile has been updated.', button: 'Done');
   }
 
   @override
   Widget build(BuildContext context) {
-    final draft = context.watch<ProfileDraftBloc>().state;
+    final edit = context.watch<ProfileEditCubit>().state;
+    final draft = edit.draft;
     final me = context.watch<SessionBloc>().state.me;
     return Column(
       children: [
@@ -68,14 +69,14 @@ class _Form extends StatelessWidget {
                 const SizedBox(height: 18),
                 Center(child: _Photo(me)),
                 const SizedBox(height: 18),
-                TraitFields(draft: draft, onChanged: (p) => context.read<ProfileDraftBloc>().add(ProfileDraftChanged(p))),
+                TraitFields(draft: draft, onChanged: context.read<ProfileEditCubit>().change),
               ],
             ),
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
-          child: AppButton('Save', onTap: () => _save(context)),
+          child: AppButton('Save', busy: edit.saving, onTap: draft.lookingFor.isEmpty ? null : () => _save(context)),
         ),
       ],
     );
