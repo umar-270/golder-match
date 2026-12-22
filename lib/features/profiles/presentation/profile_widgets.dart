@@ -18,20 +18,26 @@ import '../domain/profile.dart';
 
 export 'trait_fields.dart';
 
+/// The server's catalog (`GET /api/interests`).
 const kInterests = <String, IconData>{
-  'Travel': Icons.flight_takeoff_rounded,
-  'Reading': Icons.menu_book_rounded,
-  'Coffee': Icons.local_cafe_outlined,
-  'Cooking': Icons.restaurant_rounded,
   'Music': Icons.music_note_rounded,
-  'Gardening': Icons.local_florist_outlined,
-  'Fitness': Icons.fitness_center_rounded,
+  'Traveling': Icons.flight_takeoff_rounded,
+  'Food': Icons.lunch_dining_rounded,
+  'Movies & TV Shows': Icons.movie_outlined,
+  'Reading': Icons.menu_book_rounded,
   'Photography': Icons.photo_camera_outlined,
-  'Art': Icons.palette_outlined,
-  'Movies': Icons.movie_outlined,
-  'Poetry': Icons.history_edu_rounded,
-  'Volunteering': Icons.volunteer_activism_outlined,
-  'Hiking': Icons.terrain_rounded,
+  'Gaming': Icons.sports_esports_outlined,
+  'Sports': Icons.sports_soccer_rounded,
+  'Fitness': Icons.fitness_center_rounded,
+  'Cooking': Icons.restaurant_rounded,
+  'Art & Design': Icons.palette_outlined,
+  'Technology': Icons.devices_rounded,
+  'Fashion': Icons.checkroom_rounded,
+  'Nature': Icons.terrain_rounded,
+  'Animals & Pets': Icons.pets_rounded,
+  'Dancing': Icons.nightlife_rounded,
+  'Adventure': Icons.explore_outlined,
+  'Coffee': Icons.local_cafe_outlined,
 };
 
 String timeAgo(DateTime t) {

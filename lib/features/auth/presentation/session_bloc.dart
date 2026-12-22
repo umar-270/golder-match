@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -28,6 +30,12 @@ class ProfileChanged extends SessionEvent {
 
 class LoggedOut extends SessionEvent {}
 
+/// The server no longer accepts the session.
+class SessionExpired extends SessionEvent {
+  SessionExpired(this.message);
+  final String message;
+}
+
 class AccountDeleted extends SessionEvent {}
 
 enum SessionStatus { starting, failed, signedOut, needsProfile, ready }
@@ -38,6 +46,8 @@ class SessionState extends Equatable {
   final bool introSeen;
   final User? user;
   final Profile? profile;
+
+  /// Why starting failed, or why the member was signed out.
   final String? error;
 
   /// Meaningful only while [status] is ready.
@@ -49,6 +59,7 @@ class SessionState extends Equatable {
 
 class SessionBloc extends Bloc<SessionEvent, SessionState> {
   SessionBloc(this.deps) : super(const SessionState()) {
+    _expiry = deps.auth.sessionExpired.listen((message) => add(SessionExpired(message)));
     on<SessionStarted>(_start);
     on<IntroFinished>((e, emit) async {
       await deps.prefs.write(_introKey, '1');
@@ -60,6 +71,10 @@ class SessionBloc extends Bloc<SessionEvent, SessionState> {
       await deps.auth.logout();
       emit(const SessionState(status: SessionStatus.signedOut, introSeen: true));
     });
+    on<SessionExpired>((e, emit) async {
+      await deps.auth.logout();
+      emit(SessionState(status: SessionStatus.signedOut, introSeen: true, error: e.message));
+    });
     on<AccountDeleted>((e, emit) async {
       await PhotoFiles.clear();
       emit(const SessionState(status: SessionStatus.signedOut, introSeen: true));
@@ -67,6 +82,13 @@ class SessionBloc extends Bloc<SessionEvent, SessionState> {
   }
 
   final Dependencies deps;
+  late final StreamSubscription<String> _expiry;
+
+  @override
+  Future<void> close() async {
+    await _expiry.cancel();
+    return super.close();
+  }
 
   Future<void> _start(SessionStarted e, Emitter<SessionState> emit) async {
     emit(const SessionState());

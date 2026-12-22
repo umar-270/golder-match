@@ -23,14 +23,14 @@ const _titles = <String, String>{
   'English level': 'How good is your English',
   'Race / ethnicity': 'Your race / ethnicity',
   'Smoking': 'Do you smoke',
-  'Kids': 'How many kids do you have',
+  'Kids': 'Do you have or want kids',
   'Net worth': 'Your net worth',
 };
 
 /// Chips per row, matching the design.
-const _perRow = <String, int>{'Race / ethnicity': 3, 'Net worth': 2, 'Smoking': 3, 'Languages': 5};
+const _perRow = <String, int>{'Race / ethnicity': 3, 'Net worth': 2, 'Body type': 3, 'Kids': 2, 'Languages': 5};
 
-/// A saved answer as shown outside the form, where "None" or "Never" needs its question.
+/// A saved answer as shown outside the form, where "No" or "Basic" needs its question.
 String traitLabel(String category, String value) => switch (category) {
   'Smoking' => 'Smoking: $value',
   'Kids' => 'Kids: $value',

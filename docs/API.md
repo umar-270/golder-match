@@ -1,30 +1,24 @@
 # Golden Match API guide
 
-What the app sends and expects. The calls are written in `lib/core/network/api_repositories.dart` and
-`lib/features/auth/data/api_auth_repository.dart`. Run the app against a server with:
-
-    flutter run --dart-define=API_BASE_URL=https://api.example.com/v1
+**Auth**, **own profile** and **discovery** are connected and match the existing server. Everything else below is the app's earlier proposal,
+is not called yet, and will be changed to match the server when each feature is connected.
 
 ## Rules for every endpoint
 
 - JSON over HTTPS, UTF-8. Dates are ISO-8601 (UTC); `birth_date` is `YYYY-MM-DD`.
-- Signed-in calls send `Authorization: Bearer <access_token>`.
+- Signed-in calls send `Authorization: Bearer <token>`.
 - Success is any 2xx. An empty body is allowed where no response is listed.
-- Errors use the matching 4xx/5xx status and `{"error": {"code": "snake_case", "message": "Shown to the member"}}`.
+- Errors use a 4xx/5xx status and `{"message": "Shown to the member", "code": "OPTIONAL"}`.
 - The app gives up after 20 seconds.
 - Validate everything again on the server. App-side checks are only for convenience.
 
-Codes the app reacts to: `unverified` (login before OTP), `unauthorized` or HTTP 401, `profile_missing` or HTTP 404
-on `GET /me/profile`, `invite_limit` (shows the membership offer). Other codes only show `message`; suggested:
-`account_exists`, `invalid_credentials`, `invalid_otp`.
+The app signs out on HTTP 401, on 403 `ACCOUNT_SUSPENDED`, and on 403 with the message `Invalid or expired token`,
+when the call carried a token.
 
 ## Objects
 
 ### User
-`id` string, `email` string|null, `phone` string|null (`+` and digits), `created_at` datetime.
-
-### Session
-`access_token` string, `refresh_token` string, `user` User.
+`id` number (kept as text in the app), `email` string|null, `phone` string|null.
 
 ### Profile
 | Field | Type | Notes |
@@ -76,37 +70,45 @@ on `GET /me/profile`, `invite_limit` (shows the membership offer). Other codes o
 
 ## Endpoints
 
-### Auth
-`identifier` is a lower-case email or a phone number. Passwords: 8-64 characters with upper case, lower case and a digit.
+### Auth (connected)
+Paths start with `/api/auth`. Codes have 4 digits, last 10 minutes and can be re-sent after 60 seconds.
+Passwords have at least 6 characters. The token is a JWT that lasts 7 days; there is no refresh and no logout call.
 
 | Method and path | Request | Response |
 |---|---|---|
-| POST /auth/register | `identifier`, `password` | none; sends a 6-digit code |
-| POST /auth/otp/verify | `identifier`, `code` | Session |
-| POST /auth/otp/resend | `identifier`, `purpose`: `register` or `reset_password` | none |
-| POST /auth/login | `identifier`, `password` | Session |
-| POST /auth/password/forgot | `identifier` | none (same answer whether or not the account exists) |
-| POST /auth/password/reset | `identifier`, `code`, `new_password` | none |
-| GET /auth/me | | User |
-| POST /auth/logout | `refresh_token` | none |
-| POST /auth/refresh | `refresh_token` | Session. **Not called by the app yet** |
-| POST /auth/web-code | | `code` |
-| DELETE /me | | none; erases the account and its data |
+| POST /send-otp | `email` | none; same answer when the email is already registered |
+| POST /verify-register | `email`, `phone` (`+` and country code), `password`, `otp` | 201 `token`, `user` |
+| POST /login | `email`, `password` | `token`, `user` |
+| POST /google-auth | `idToken`, `googleId` (optional) | `token`, `isNewUser`, `user`. **No button in the app yet** |
+| POST /forgot-password | `email` | none |
+| POST /verify-reset-password | `email`, `otp`, `newPassword` | none; ends older sessions |
+| DELETE /delete-account/:userId | | none |
 
-Rate-limit login, code checks and code sending.
-
-### Profile and discovery
+### Own profile (connected)
 | Method and path | Request | Response |
 |---|---|---|
-| GET /me/profile | | Profile, or 404 `profile_missing` |
-| PUT /me/profile | Profile (ignore read-only fields) | Profile |
-| POST /me/photos | multipart, field `file` (JPEG) | `url` |
-| POST /me/verification | multipart, field `file` | Profile with `verification_status: pending` |
-| GET /profiles/:id | | Profile |
-| GET /discover | query: `min_age`, `max_age`, `city`, `education`, `profession`, `verified_only`, `q` (all optional) | Profile[] |
+| GET /api/profile/me | | `profile`, or 404 before setup |
+| POST /api/profile/create | form: fields below, `preferences` (JSON, `gender_pref`), files `primary_image` (1), `gallery_images` (up to 5) | 201; 409 when it exists |
+| PUT /api/profile/update | same form without `gender`; an empty value clears a field; uploaded gallery photos replace the gallery | 200 |
+| GET /api/interests | | `data`: `id`, `name` |
+| POST /api/profile/verify | form: file `selfie` | 200; 409 when pending or verified |
+| GET /api/profile/verification | | `data.verification_status` |
 
-`/discover` must apply the visibility rules on the server: hide blocked and hidden members; women see only men
-whose invitation to them is pending (not expired) or accepted.
+Fields: `full_name`, `dob`, `gender` (`male` `female` `other`; LGBTQ+ is sent as `other`), `bio`, `location` (city),
+`latitude` + `longitude`, `occupation`, `relationship_status`, `height` (**metres, to be confirmed by the backend**),
+`looking_for`, `body_type`, `appearance`, `english_level`, `race_ethnicity`, `smoking`, `kids`, `languages` (JSON array),
+`interests` (JSON array of ids). Allowed values are in `profile_mapper.dart`.
+Education, net worth and Telegram have no server field and stay on the device.
+
+### Discovery (connected)
+| Method and path | Request | Response |
+|---|---|---|
+| GET /api/discover/profiles | query: `page`, `limit` (up to 50) | `profiles`, `pagination.totalRecords`, `pagination.hasNextPage` |
+| GET /api/profile/:profileId | | `profile`; 404 when missing or blocked |
+
+A member's `id` here is a **profile id**, not the user id from sign-in. The server picks the opposite gender, the saved
+age range and distance (50 km unless changed), and sends `distance_km` instead of a position.
+It has no search, so search and filters run in the app over the pages loaded so far.
 
 ### Invitations, matches, chat
 | Method and path | Request | Response |

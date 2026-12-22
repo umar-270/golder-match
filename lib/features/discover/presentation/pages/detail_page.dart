@@ -173,7 +173,7 @@ class _DetailState extends State<_Detail> {
       (Icons.work_outline_rounded, 'Profession', p.profession),
       (Icons.location_city_outlined, 'City', p.city),
       (Icons.favorite_outline_rounded, 'Status', unlocked ? p.maritalStatus : 'Private'),
-    ];
+    ].where((d) => d.$3.isNotEmpty).toList();
 
     return Scaffold(
       body: CustomScrollView(
@@ -236,10 +236,12 @@ class _DetailState extends State<_Detail> {
                     VerificationChip(p.verification),
                   ],
                 ),
-                const SectionTitle('About'),
-                FadeSlideIn(
-                  child: AppCard(child: Text(p.about, style: const TextStyle(height: 1.55))),
-                ),
+                if (p.about.isNotEmpty) ...[
+                  const SectionTitle('About'),
+                  FadeSlideIn(
+                    child: AppCard(child: Text(p.about, style: const TextStyle(height: 1.55))),
+                  ),
+                ],
                 const SectionTitle('Details'),
                 LayoutBuilder(
                   builder: (_, box) => Wrap(
@@ -298,8 +300,10 @@ class _DetailState extends State<_Detail> {
                     children: [for (final g in p.lookingFor) Pill(g, icon: Icons.favorite_outline_rounded, color: AppColors.rose)],
                   ),
                 ],
-                const SectionTitle('Interests'),
-                InterestPills(p.interests),
+                if (p.interests.isNotEmpty) ...[
+                  const SectionTitle('Interests'),
+                  InterestPills(p.interests),
+                ],
                 const SizedBox(height: 18),
                 AppCard(
                   gradient: AppGradients.glass,

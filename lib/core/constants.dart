@@ -5,17 +5,18 @@ class AppInfo {
   static const supportEmail = 'care@goldenmatch.example';
 }
 
-const kLookingFor = ['Hookup', 'Casual Dating', 'Online Relationship', 'Relationship', 'Marriage'];
+const kLookingFor = ['Friendship', 'Dating', 'Long-term relationship', 'Marriage'];
 
 /// Profile detail categories: whether several may be picked, and the options.
+/// The server accepts only these answers; see `profile_mapper.dart` before changing them.
 const kTraits = <String, (bool, List<String>)>{
-  'Body type': (false, ['Slim', 'Athletic', 'Average', 'Curvy']),
+  'Body type': (false, ['Slim', 'Athletic', 'Average', 'Muscular', 'Few extra lbs', 'Big & beautiful']),
   'Appearance': (false, ['Elegant', 'Casual', 'Glamorous', 'Natural']),
   'Languages': (true, ['English', 'Urdu', 'Hindi', 'Arabic', 'French']),
-  'English level': (false, ['Basic', 'Good', 'Fluent', 'Native']),
+  'English level': (false, ['Basic', 'Intermediate', 'Fluent', 'Native']),
   'Race / ethnicity': (false, ['Asian', 'Middle Eastern', 'European', 'African', 'Latin', 'Other']),
-  'Smoking': (false, ['Never', 'Sometimes', 'Yes']),
-  'Kids': (false, ['None', '1', '2', '3+']),
+  'Smoking': (false, ['No', 'Sometimes', 'Socially', 'Yes']),
+  'Kids': (false, ['Have, want more', "Have, don't want more", "Don't have, want", "Don't have, don't want"]),
   'Net worth': (false, ['Prefer not to say', 'Under \$50k', '\$50k-\$200k', '\$200k+']),
 };
 /// Invitations a man may send without a plan.
@@ -38,7 +39,7 @@ const kProfessions = [
   'Chef',
   'Data Analyst',
 ];
-const kMarital = ['Never married', 'Divorced', 'Widowed'];
+const kMarital = ['Never married', 'Divorced', 'Widowed', 'Separated'];
 
 String photoUrl(String id, [int width = 600]) => 'https://images.unsplash.com/photo-$id?auto=format&fit=crop&w=$width&q=75';
 

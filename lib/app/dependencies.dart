@@ -1,23 +1,23 @@
-import 'package:flutter/foundation.dart';
+import 'dart:typed_data';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/config.dart';
 import '../core/mock/mock_db.dart';
 import '../core/mock/mock_repositories.dart';
 import '../core/network/api_client.dart';
-import '../core/network/api_repositories.dart';
 import '../core/services/location_service.dart';
 import '../core/services/permission_service.dart';
 import '../core/services/photo_service.dart';
 import '../core/services/push_service.dart';
 import '../core/storage/stores.dart';
 import '../features/auth/data/api_auth_repository.dart';
-import '../features/auth/data/mock_auth_repository.dart';
 import '../features/auth/domain/auth_repository.dart';
 import '../features/chat/domain/chat_repository.dart';
 import '../features/invitations/domain/invitation_repository.dart';
 import '../features/membership/domain/membership_repository.dart';
 import '../features/notifications/domain/notification_repository.dart';
+import '../features/profiles/data/api_profile_repository.dart';
 import '../features/profiles/domain/profile_repository.dart';
 import '../features/safety/domain/safety_repository.dart';
 import '../features/settings/domain/settings.dart';
@@ -46,12 +46,16 @@ class Dependencies {
     this.splash = const Duration(milliseconds: 2500),
   });
 
-  factory Dependencies.mock({
+  /// Real sign-in and own profile; everything else is demo data kept on this device.
+  /// TODO API: swap in the Api* repositories feature by feature.
+  factory Dependencies.demo({
     required KeyValueStore prefs,
     required SecureStore secure,
     required PermissionService permissions,
     required PhotoService photos,
     required LocationService location,
+    required ApiClient api,
+    Future<Uint8List> Function(String photo)? readPhoto,
     PushService? push,
     Duration latency = const Duration(milliseconds: 500),
     Duration splash = const Duration(milliseconds: 2500),
@@ -65,8 +69,8 @@ class Dependencies {
       location: location,
       push: push ?? PlaceholderPushService(),
       splash: splash,
-      auth: MockAuthRepository(db),
-      profiles: MockProfileRepository(db),
+      auth: ApiAuthRepository(api, onAccountDeleted: db.remove),
+      profiles: ApiProfileRepository(api, MockProfileRepository(db), readPhoto: readPhoto),
       invitations: MockInvitationRepository(db),
       chat: MockChatRepository(db),
       membership: MockMembershipRepository(db),
@@ -78,36 +82,18 @@ class Dependencies {
     );
   }
 
-  /// What `main` uses: mocks unless `API_BASE_URL` is set.
+  /// What `main` uses.
   static Future<Dependencies> device() async {
     final prefs = PrefsStore(await SharedPreferences.getInstance());
     const secure = KeychainStore();
     await PhotoFiles.init();
-    final permissions = DevicePermissionService();
-    final photos = DevicePhotoService();
-    final location = DeviceLocationService();
-    if (AppConfig.useMocks) {
-      if (kReleaseMode) debugPrint('WARNING: release build is running on mock data. Set API_BASE_URL.');
-      return Dependencies.mock(prefs: prefs, secure: secure, permissions: permissions, photos: photos, location: location);
-    }
-    final api = ApiClient(AppConfig.apiBaseUrl, secure);
-    return Dependencies(
+    return Dependencies.demo(
       prefs: prefs,
       secure: secure,
-      permissions: permissions,
-      photos: photos,
-      location: location,
-      push: PlaceholderPushService(),
-      auth: ApiAuthRepository(api),
-      profiles: ApiProfileRepository(api),
-      invitations: ApiInvitationRepository(api),
-      chat: ApiChatRepository(api),
-      membership: ApiMembershipRepository(api),
-      notifications: ApiNotificationRepository(api),
-      settings: ApiSettingsRepository(api),
-      safety: ApiSafetyRepository(api),
-      shortlist: ApiShortlistRepository(api),
-      support: ApiSupportRepository(api),
+      permissions: DevicePermissionService(),
+      photos: DevicePhotoService(),
+      location: DeviceLocationService(),
+      api: ApiClient(AppConfig.apiBaseUrl, secure),
     );
   }
 

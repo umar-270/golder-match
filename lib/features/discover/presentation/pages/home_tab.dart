@@ -21,26 +21,16 @@ import '../../../profiles/presentation/profile_widgets.dart';
 import '../discover_cubit.dart';
 
 /// Cards revealed per scroll step.
-const _kPage = 12;
+/// Cards that fade in one after another.
+const _kStagger = 12;
 
-class HomeTab extends StatefulWidget {
+class HomeTab extends StatelessWidget {
   const HomeTab({super.key});
 
-  @override
-  State<HomeTab> createState() => _HomeTabState();
-}
-
-class _HomeTabState extends State<HomeTab> {
-  int _shown = _kPage;
-
-  /// Scroll length when the last page was added, so one page loads per growth.
-  double? _grownAt;
-
-  bool _onScroll(ScrollNotification n, int total) {
-    final m = n.metrics;
-    if (m.axis == Axis.vertical && m.extentAfter < 600 && _shown < total && m.maxScrollExtent != _grownAt) {
-      _grownAt = m.maxScrollExtent;
-      setState(() => _shown += _kPage);
+  bool _onScroll(BuildContext context, ScrollNotification n) {
+    final data = context.read<DiscoverCubit>().state.data;
+    if (n.metrics.axis == Axis.vertical && n.metrics.extentAfter < 600 && data != null && data.hasMore && data.moreError == null) {
+      context.read<DiscoverCubit>().loadMore();
     }
     return false;
   }
@@ -52,13 +42,9 @@ class _HomeTabState extends State<HomeTab> {
     final data = state.data;
     final people = data?.people ?? const <Profile>[];
     final filtered = data != null && (data.filter.isActive || data.query.isNotEmpty);
-    final shown = _shown.clamp(0, people.length);
 
-    return BlocListener<DiscoverCubit, Loadable<DiscoverData>>(
-      listenWhen: (a, b) => a.data?.people != b.data?.people,
-      listener: (_, _) => setState(() => _shown = _kPage),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (n) => _onScroll(n, people.length),
+    return NotificationListener<ScrollNotification>(
+        onNotification: (n) => _onScroll(context, n),
         child: RefreshIndicator(
           color: AppColors.peach,
           onRefresh: () => context.read<DiscoverCubit>().load(silent: true),
@@ -82,8 +68,8 @@ class _HomeTabState extends State<HomeTab> {
                             data == null
                                 ? 'Curating for you'
                                 : me.gender.canInvite
-                                ? '${people.length} introductions'
-                                : '${people.length} profiles open to you',
+                                ? '${data.total} introductions'
+                                : '${data.total} profiles open to you',
                           ),
                         ),
                         IconButton(
@@ -100,12 +86,12 @@ class _HomeTabState extends State<HomeTab> {
                 _CardGrid(count: 6, builder: (_, _) => const _Skeleton())
               else if (data == null)
                 SliverToBoxAdapter(child: ErrorRetry(message: state.error!, onRetry: () => context.read<DiscoverCubit>().load()))
-              else if (people.isEmpty && !filtered && me.gender == Gender.female)
+              else if (people.isEmpty && !filtered)
                 const SliverToBoxAdapter(
                   child: EmptyState(
-                    icon: Icons.mail_outline_rounded,
-                    title: 'No profiles open to you',
-                    message: 'A man\'s profile appears here only while his invitation to you is open.',
+                    icon: Icons.people_outline_rounded,
+                    title: 'No profiles yet',
+                    message: 'New members near you will appear here. Pull down to check again.',
                   ),
                 )
               else if (people.isEmpty)
@@ -120,14 +106,16 @@ class _HomeTabState extends State<HomeTab> {
                 )
               else ...[
                 _CardGrid(
-                  count: shown,
+                  count: people.length,
                   builder: (_, i) => FadeSlideIn(
                     key: ValueKey(people[i].id),
-                    index: i % _kPage,
+                    index: i % _kStagger,
                     child: _DiscoverCard(people[i], me: me),
                   ),
                 ),
-                if (shown < people.length)
+                if (data.moreError != null)
+                  SliverToBoxAdapter(child: ErrorRetry(message: data.moreError!, onRetry: () => context.read<DiscoverCubit>().loadMore()))
+                else if (data.hasMore)
                   const SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.only(bottom: 24),
@@ -140,7 +128,6 @@ class _HomeTabState extends State<HomeTab> {
             ],
           ),
         ),
-      ),
     );
   }
 }
@@ -391,7 +378,7 @@ class _DiscoverCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tag = 'home-${p.id}';
-    final where = [if (p.city.isNotEmpty) p.city, ?_distanceLabel(_distanceKm(me, p))].join(', ');
+    final where = [if (p.city.isNotEmpty) p.city, ?_distanceLabel(p.distanceKm ?? _distanceKm(me, p))].join(', ');
     return Pressable(
       onTap: () => openProfile(context, p, tag),
       child: DecoratedBox(

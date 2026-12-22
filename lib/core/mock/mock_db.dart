@@ -1,7 +1,13 @@
 import 'dart:convert';
 
+import '../../features/profiles/domain/profile.dart';
 import '../errors.dart';
+import '../network/api_client.dart';
+import '../network/api_log.dart';
 import '../storage/stores.dart';
+
+/// Whether [id] belongs to a real member; demo members have ids such as `w4`.
+bool isServerId(String id) => int.tryParse(id) != null;
 
 /// TODO API: stands in for the server. Every record is JSON shaped like the API's,
 /// saved on the device so it survives restarts.
@@ -11,20 +17,25 @@ class MockDb {
   final SecureStore secure;
   final Duration latency;
 
-  static const _dbKey = 'mock_db', _accountsKey = 'mock_accounts', sessionKey = 'mock_session_user';
+  static const _dbKey = 'mock_db';
+
+  /// Real members shown since the app started, by profile id.
+  final seen = <String, Profile>{};
 
   Future<void> wait() => latency == Duration.zero ? Future<void>.value() : Future<void>.delayed(latency);
-
-  /// Accounts hold password hashes, so they live in secure storage.
-  Future<Map<String, dynamic>> accounts() async => jsonDecode(await secure.read(_accountsKey) ?? '{}') as Map<String, dynamic>;
-  Future<void> saveAccounts(Map<String, dynamic> a) => secure.write(_accountsKey, jsonEncode(a));
 
   Map<String, dynamic> _all() => jsonDecode(prefs.read(_dbKey) ?? '{}') as Map<String, dynamic>;
 
   Future<String> userId() async {
-    final id = await secure.read(sessionKey);
+    final id = await secure.read(kUserIdKey);
     if (id == null) throw const AppException('unauthorized', 'Please sign in again.');
     return id;
+  }
+
+  /// Notes in the debug console that [what] came from here, not from the server.
+  MockDb log(String what) {
+    demoLog(what);
+    return this;
   }
 
   /// The signed-in member's records.

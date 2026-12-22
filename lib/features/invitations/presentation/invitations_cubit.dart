@@ -10,7 +10,8 @@ class InvitationsCubit extends LoadCubit<List<Invitation>> {
   @override
   Future<List<Invitation>> fetch() => repo.list();
 
-  Invitation? withMember(String userId) => state.data?.where((i) => i.fromId == userId || i.toId == userId).firstOrNull;
+  /// Compares the other side only: the own user id can equal someone's profile id.
+  Invitation? withMember(String id) => state.data?.where((i) => i.profile?.id == id).firstOrNull;
 
   Future<String?> send(String toUserId, String note) => mutate(() async {
     lastError = null;

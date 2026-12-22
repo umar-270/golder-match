@@ -1,71 +1,94 @@
+import 'dart:convert';
+
 import '../../../core/errors.dart';
 import '../../../core/network/api_client.dart';
 import '../domain/auth_repository.dart';
 import '../domain/user.dart';
 
-/// TODO API: see docs/API.md, "Auth".
+/// See docs/API.md, "Auth".
 class ApiAuthRepository implements AuthRepository {
-  ApiAuthRepository(this.api);
+  ApiAuthRepository(this.api, {this.onAccountDeleted});
   final ApiClient api;
 
+  /// Removes what this device keeps about the deleted user.
+  final Future<void> Function(String userId)? onAccountDeleted;
+
+  static const _path = '/api/auth';
+  static const _userKey = 'session_user';
+
+  @override
+  Stream<String> get sessionExpired => api.sessionExpired;
+
   Future<User> _startSession(dynamic data) async {
-    await api.tokens.write(kAccessTokenKey, data['access_token'] as String);
-    await api.tokens.write(kRefreshTokenKey, data['refresh_token'] as String);
-    return User.fromJson(data['user'] as Map<String, dynamic>);
+    if (data case {'token': final String token, 'user': final Map<String, dynamic> json} when json['id'] != null) {
+      final user = User.fromJson(json);
+      await api.tokens.write(_userKey, jsonEncode(user.toJson()));
+      await api.tokens.write(kUserIdKey, user.id);
+      await api.tokens.write(kAccessTokenKey, token);
+      return user;
+    }
+    throw const AppException('bad_response', 'Something went wrong. Please try again.');
   }
 
-  Future<void> _clear() async {
-    await api.tokens.delete(kAccessTokenKey);
-    await api.tokens.delete(kRefreshTokenKey);
-  }
-
+  /// The server has no "who am I" call, so the user is kept next to the token.
   @override
   Future<User?> restore() async {
-    if (await api.tokens.read(kAccessTokenKey) == null) return null;
-    try {
-      return User.fromJson(await api.get('/auth/me') as Map<String, dynamic>);
-    } on AppException catch (e) {
-      if (e.code != 'http_401' && e.code != 'unauthorized') rethrow;
-      await _clear();
+    final token = await api.tokens.read(kAccessTokenKey);
+    final user = await api.tokens.read(_userKey);
+    if (token == null || user == null || _expired(token)) {
+      await logout();
       return null;
+    }
+    return User.fromJson(jsonDecode(user) as Map<String, dynamic>);
+  }
+
+  /// Reads the expiry of a JWT. The server still has the last word.
+  static bool _expired(String token) {
+    try {
+      final payload = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(token.split('.')[1])))) as Map<String, dynamic>;
+      final expiry = DateTime.fromMillisecondsSinceEpoch((payload['exp'] as int) * 1000);
+      return !expiry.isAfter(DateTime.now());
+    } catch (_) {
+      return true;
     }
   }
 
   @override
-  Future<void> register(String identifier, String password) => api.post('/auth/register', {'identifier': identifier, 'password': password});
+  Future<void> sendOtp(String email) => api.post('$_path/send-otp', {'email': email});
 
   @override
-  Future<User> verifyOtp(String identifier, String code) async =>
-      _startSession(await api.post('/auth/otp/verify', {'identifier': identifier, 'code': code}));
+  Future<User> register({required String email, required String phone, required String password, required String otp}) async =>
+      _startSession(await api.post('$_path/verify-register', {'email': email, 'phone': phone, 'password': password, 'otp': otp}));
 
   @override
-  Future<void> resendOtp(String identifier, OtpPurpose purpose) =>
-      api.post('/auth/otp/resend', {'identifier': identifier, 'purpose': purpose == OtpPurpose.register ? 'register' : 'reset_password'});
+  Future<User> login(String email, String password) async =>
+      _startSession(await api.post('$_path/login', {'email': email, 'password': password}));
 
   @override
-  Future<User> login(String identifier, String password) async =>
-      _startSession(await api.post('/auth/login', {'identifier': identifier, 'password': password}));
+  Future<User> googleAuth(String idToken, {String? googleId}) async =>
+      _startSession(await api.post('$_path/google-auth', {'idToken': idToken, 'googleId': ?googleId}));
 
   @override
-  Future<void> requestPasswordReset(String identifier) => api.post('/auth/password/forgot', {'identifier': identifier});
+  Future<void> forgotPassword(String email) => api.post('$_path/forgot-password', {'email': email});
 
   @override
-  Future<void> resetPassword(String identifier, String code, String newPassword) =>
-      api.post('/auth/password/reset', {'identifier': identifier, 'code': code, 'new_password': newPassword});
+  Future<void> resetPassword({required String email, required String otp, required String newPassword}) =>
+      api.post('$_path/verify-reset-password', {'email': email, 'otp': otp, 'newPassword': newPassword});
 
+  /// The server keeps no sessions, so forgetting the token is enough.
   @override
   Future<void> logout() async {
-    try {
-      await api.post('/auth/logout', {'refresh_token': await api.tokens.read(kRefreshTokenKey)});
-    } on AppException {
-      // The local session ends even when the server cannot be reached.
-    }
-    await _clear();
+    await api.tokens.delete(kAccessTokenKey);
+    await api.tokens.delete(kUserIdKey);
+    await api.tokens.delete(_userKey);
   }
 
   @override
   Future<void> deleteAccount() async {
-    await api.delete('/me');
-    await _clear();
+    final id = await api.tokens.read(kUserIdKey);
+    if (id == null) throw const AppException('unauthorized', 'Please sign in again.');
+    await api.delete('$_path/delete-account/$id');
+    await onAccountDeleted?.call(id);
+    await logout();
   }
 }

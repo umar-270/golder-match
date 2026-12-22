@@ -7,7 +7,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../app/dependencies.dart';
 import '../../../../app/routes.dart';
 import '../../../../core/bloc/form_cubit.dart';
-import '../../../../core/errors.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/validation/validators.dart';
 import '../../../../core/widgets/widgets.dart';
@@ -228,13 +227,10 @@ class LoginPage extends StatelessWidget {
     final cubit = context.read<FormCubit>();
     final auth = context.read<Dependencies>().auth;
     final session = context.read<SessionBloc>();
-    final identifier = Validators.normalizeIdentifier(cubit.state['identifier']);
+    final email = Validators.normalizeEmail(cubit.state['email']);
     User? user;
-    final error = await cubit.submit(() async => user = await auth.login(identifier, cubit.state['password']));
+    await cubit.submit(() async => user = await auth.login(email, cubit.state['password']));
     if (user != null) session.add(SignedIn(user!));
-    if (error is AppException && error.code == 'unverified' && context.mounted) {
-      _open(context, OtpPage(identifier: identifier));
-    }
   }
 
   @override
@@ -243,22 +239,24 @@ class LoginPage extends StatelessWidget {
     subtitle: 'Sign in to your private circle',
     builder: (context, form) {
       // Only presence is checked here: older passwords must still be able to sign in.
-      final valid = Validators.identifier(form['identifier']) == null && form['password'].isNotEmpty;
+      final valid = Validators.email(form['email']) == null && form['password'].isNotEmpty;
+      // Why the last session ended, until the member starts typing.
+      final notice = form.values.isEmpty ? context.read<SessionBloc>().state.error : null;
       return [
         const _Field(
-          'identifier',
-          label: 'Email or phone',
+          'email',
+          label: 'Email',
           icon: Icons.alternate_email_rounded,
           keyboard: TextInputType.emailAddress,
           autofill: AutofillHints.username,
-          validator: Validators.identifier,
+          validator: Validators.email,
         ),
         _PasswordField('password', validator: (v) => (v ?? '').isEmpty ? 'Enter your password' : null),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(onPressed: () => _open(context, const ForgotPasswordPage()), child: const Text('Forgot password?')),
         ),
-        _FormError(form.error),
+        _FormError(form.error ?? notice),
         AppButton('Sign in', busy: form.busy, onTap: valid ? () => _signIn(context) : null),
         const SizedBox(height: 18),
         Wrap(
@@ -277,13 +275,15 @@ class LoginPage extends StatelessWidget {
 class RegisterPage extends StatelessWidget {
   const RegisterPage({super.key});
 
-  Future<void> _create(BuildContext context, bool byPhone) async {
+  Future<void> _create(BuildContext context) async {
     FocusManager.instance.primaryFocus?.unfocus();
     final cubit = context.read<FormCubit>();
     final auth = context.read<Dependencies>().auth;
-    final identifier = Validators.normalizeIdentifier(cubit.state[byPhone ? 'phone' : 'email']);
-    final error = await cubit.submit(() => auth.register(identifier, cubit.state['password']));
-    if (error == null && context.mounted && cubit.state.error == null) _open(context, OtpPage(identifier: identifier));
+    final email = Validators.normalizeEmail(cubit.state['email']);
+    final phone = Validators.normalizePhone(cubit.state['phone']);
+    final password = cubit.state['password'];
+    final error = await cubit.submit(() => auth.sendOtp(email));
+    if (error == null && context.mounted) _open(context, OtpPage(email: email, phone: phone, password: password));
   }
 
   @override
@@ -291,43 +291,32 @@ class RegisterPage extends StatelessWidget {
     title: 'Create account',
     subtitle: 'For adults 18 and over',
     builder: (context, form) {
-      final byPhone = form['method'] == 'phone';
       final password = form['password'];
       final accepted = form['terms'] == 'yes';
-      final valid = (byPhone ? Validators.phone(form['phone']) : Validators.email(form['email'])) == null &&
+      final valid = Validators.email(form['email']) == null &&
+          Validators.phone(form['phone']) == null &&
           Validators.password(password) == null &&
           form['confirm'] == password &&
           accepted;
       return [
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('Email'), icon: Icon(Icons.alternate_email_rounded)),
-            ButtonSegment(value: true, label: Text('Phone'), icon: Icon(Icons.phone_iphone_rounded)),
-          ],
-          selected: {byPhone},
-          onSelectionChanged: (s) => context.read<FormCubit>().set('method', s.first ? 'phone' : 'email'),
+        _Field(
+          'email',
+          label: 'Email',
+          icon: Icons.alternate_email_rounded,
+          keyboard: TextInputType.emailAddress,
+          autofill: AutofillHints.email,
+          formatters: [Formatters.noSpaces, Formatters.max(254)],
+          validator: Validators.email,
         ),
-        const SizedBox(height: 14),
-        if (byPhone)
-          _Field(
-            'phone',
-            label: 'Phone with country code',
-            icon: Icons.phone_iphone_rounded,
-            keyboard: TextInputType.phone,
-            autofill: AutofillHints.telephoneNumber,
-            formatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+ -]')), Formatters.max(18)],
-            validator: Validators.phone,
-          )
-        else
-          _Field(
-            'email',
-            label: 'Email',
-            icon: Icons.alternate_email_rounded,
-            keyboard: TextInputType.emailAddress,
-            autofill: AutofillHints.email,
-            formatters: [Formatters.noSpaces, Formatters.max(254)],
-            validator: Validators.email,
-          ),
+        _Field(
+          'phone',
+          label: 'Phone with country code',
+          icon: Icons.phone_iphone_rounded,
+          keyboard: TextInputType.phone,
+          autofill: AutofillHints.telephoneNumber,
+          formatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d+ -]')), Formatters.max(20)],
+          validator: Validators.phone,
+        ),
         const _PasswordField('password', validator: Validators.password, action: TextInputAction.next),
         _Strength(password),
         _PasswordField('confirm', label: 'Confirm password', validator: (v) => v == password ? null : 'Passwords do not match'),
@@ -346,7 +335,7 @@ class RegisterPage extends StatelessWidget {
           ],
         ),
         _FormError(form.error),
-        AppButton('Create account', busy: form.busy, onTap: valid ? () => _create(context, byPhone) : null),
+        AppButton('Create account', busy: form.busy, onTap: valid ? () => _create(context) : null),
         const SizedBox(height: 10),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('I already have an account')),
       ];
@@ -354,13 +343,26 @@ class RegisterPage extends StatelessWidget {
   );
 }
 
-/// Seconds left before another code may be asked for.
+/// Seconds left before another code may be asked for, or [sending].
 class ResendCubit extends Cubit<int> {
-  ResendCubit([this.seconds = 30]) : super(0) {
+  ResendCubit([this.seconds = 60]) : super(0) {
     restart();
   }
+  static const sending = -1;
   final int seconds;
   Timer? _timer;
+
+  /// The wait starts again only when a code was really sent.
+  Future<void> send(Future<void> Function() action) async {
+    emit(sending);
+    try {
+      await action();
+      if (!isClosed) restart();
+    } catch (_) {
+      if (!isClosed) emit(0);
+      rethrow;
+    }
+  }
 
   void restart() {
     _timer?.cancel();
@@ -384,7 +386,7 @@ class _CodeField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => const _Field(
     'code',
-    label: '6-digit code',
+    label: '4-digit code',
     icon: Icons.pin_outlined,
     keyboard: TextInputType.number,
     autofill: AutofillHints.oneTimeCode,
@@ -395,46 +397,49 @@ class _CodeField extends StatelessWidget {
 
 const _codeFormatters = [_DigitsOnly()];
 
-/// Digits only, six at most.
+/// Digits only, four at most.
 class _DigitsOnly extends TextInputFormatter {
   const _DigitsOnly();
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) =>
-      RegExp(r'^\d{0,6}$').hasMatch(newValue.text) ? newValue : oldValue;
+      RegExp(r'^\d{0,4}$').hasMatch(newValue.text) ? newValue : oldValue;
 }
 
 class _Resend extends StatelessWidget {
-  const _Resend(this.identifier, this.purpose);
-  final String identifier;
-  final OtpPurpose purpose;
+  const _Resend(this.send);
+  final Future<void> Function(AuthRepository auth) send;
 
   @override
   Widget build(BuildContext context) => BlocProvider(
     create: (_) => ResendCubit(),
     child: BlocBuilder<ResendCubit, int>(
       builder: (context, left) => TextButton(
-        onPressed: left > 0
+        onPressed: left != 0
             ? null
             : () async {
                 final auth = context.read<Dependencies>().auth;
-                context.read<ResendCubit>().restart();
+                final form = context.read<FormCubit>()..showError(null);
                 try {
-                  await auth.resendOtp(identifier, purpose);
+                  await context.read<ResendCubit>().send(() => send(auth));
                   if (context.mounted) showToast(context, 'A new code is on its way', icon: Icons.mark_email_read_outlined);
                 } catch (e) {
-                  if (context.mounted) showToast(context, errorText(e), icon: Icons.error_outline_rounded);
+                  if (!form.isClosed) form.showError(e);
                 }
               },
-        child: Text(left > 0 ? 'Resend code in ${left}s' : 'Resend code'),
+        child: Text(switch (left) {
+          ResendCubit.sending => 'Sending…',
+          0 => 'Resend code',
+          _ => 'Resend code in ${left}s',
+        }),
       ),
     ),
   );
 }
 
 class OtpPage extends StatelessWidget {
-  const OtpPage({super.key, required this.identifier});
-  final String identifier;
+  const OtpPage({super.key, required this.email, required this.phone, required this.password});
+  final String email, phone, password;
 
   Future<void> _verify(BuildContext context) async {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -442,20 +447,20 @@ class OtpPage extends StatelessWidget {
     final auth = context.read<Dependencies>().auth;
     final session = context.read<SessionBloc>();
     User? user;
-    await cubit.submit(() async => user = await auth.verifyOtp(identifier, cubit.state['code']));
+    await cubit.submit(() async => user = await auth.register(email: email, phone: phone, password: password, otp: cubit.state['code']));
     if (user != null) session.add(SignedIn(user!));
   }
 
   @override
   Widget build(BuildContext context) => _FormPage(
     title: 'Enter the code',
-    subtitle: 'We sent 6 digits to $identifier',
+    subtitle: 'We sent 4 digits to $email. They work for 10 minutes.\nNo email? You may already have an account.',
     builder: (context, form) => [
       const _CodeField(),
       _FormError(form.error),
       AppButton('Verify', busy: form.busy, onTap: Validators.otp(form['code']) == null ? () => _verify(context) : null),
       const SizedBox(height: 8),
-      _Resend(identifier, OtpPurpose.register),
+      _Resend((auth) => auth.sendOtp(email)),
     ],
   );
 }
@@ -466,9 +471,9 @@ class ForgotPasswordPage extends StatelessWidget {
   Future<void> _send(BuildContext context) async {
     final cubit = context.read<FormCubit>();
     final auth = context.read<Dependencies>().auth;
-    final identifier = Validators.normalizeIdentifier(cubit.state['identifier']);
-    final error = await cubit.submit(() => auth.requestPasswordReset(identifier));
-    if (error == null && context.mounted) _open(context, ResetPasswordPage(identifier: identifier));
+    final email = Validators.normalizeEmail(cubit.state['email']);
+    final error = await cubit.submit(() => auth.forgotPassword(email));
+    if (error == null && context.mounted) _open(context, ResetPasswordPage(email: email));
   }
 
   @override
@@ -477,27 +482,27 @@ class ForgotPasswordPage extends StatelessWidget {
     subtitle: 'We will send you a code',
     builder: (context, form) => [
       const _Field(
-        'identifier',
-        label: 'Email or phone',
+        'email',
+        label: 'Email',
         icon: Icons.alternate_email_rounded,
         keyboard: TextInputType.emailAddress,
-        validator: Validators.identifier,
+        validator: Validators.email,
         action: TextInputAction.done,
       ),
       _FormError(form.error),
-      AppButton('Send code', busy: form.busy, onTap: Validators.identifier(form['identifier']) == null ? () => _send(context) : null),
+      AppButton('Send code', busy: form.busy, onTap: Validators.email(form['email']) == null ? () => _send(context) : null),
     ],
   );
 }
 
 class ResetPasswordPage extends StatelessWidget {
-  const ResetPasswordPage({super.key, required this.identifier});
-  final String identifier;
+  const ResetPasswordPage({super.key, required this.email});
+  final String email;
 
   Future<void> _reset(BuildContext context) async {
     final cubit = context.read<FormCubit>();
     final auth = context.read<Dependencies>().auth;
-    final error = await cubit.submit(() => auth.resetPassword(identifier, cubit.state['code'], cubit.state['password']));
+    final error = await cubit.submit(() => auth.resetPassword(email: email, otp: cubit.state['code'], newPassword: cubit.state['password']));
     if (error != null || !context.mounted) return;
     showToast(context, 'Password changed. Sign in with the new one.');
     Navigator.popUntil(context, (r) => r.isFirst);
@@ -506,7 +511,7 @@ class ResetPasswordPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _FormPage(
     title: 'New password',
-    subtitle: 'Enter the code sent to $identifier',
+    subtitle: 'Enter the code sent to $email. It works for 10 minutes.',
     builder: (context, form) {
       final password = form['password'];
       final valid = Validators.otp(form['code']) == null && Validators.password(password) == null && form['confirm'] == password;
@@ -518,7 +523,7 @@ class ResetPasswordPage extends StatelessWidget {
         _FormError(form.error),
         AppButton('Change password', busy: form.busy, onTap: valid ? () => _reset(context) : null),
         const SizedBox(height: 8),
-        _Resend(identifier, OtpPurpose.resetPassword),
+        _Resend((auth) => auth.forgotPassword(email)),
       ];
     },
   );

@@ -36,6 +36,7 @@ class Profile extends Equatable {
     this.verification = Verification.none,
     this.online = false,
     this.telegram,
+    this.distanceKm,
   });
 
   factory Profile.fromJson(Map<String, dynamic> j) => Profile(
@@ -59,6 +60,7 @@ class Profile extends Equatable {
     verification: Verification.values.byName(j['verification_status'] as String? ?? 'none'),
     online: j['is_online'] as bool? ?? false,
     telegram: j['telegram_username'] as String?,
+    distanceKm: (j['distance_km'] as num?)?.toDouble(),
   );
 
   static List<String> _strings(Object? v) => [for (final s in v as List? ?? const []) s as String];
@@ -76,9 +78,14 @@ class Profile extends Equatable {
   final bool online;
   final String? telegram;
 
+  /// From the viewer, when the server worked it out. Others' positions stay private.
+  final double? distanceKm;
+
   String get photo => photos.isEmpty ? '' : photos.first;
   String get firstName => name.split(' ').first;
-  String get height => '$heightCm cm';
+
+  /// Empty when another member did not give it (0).
+  String get height => heightCm == 0 ? '' : '$heightCm cm';
   bool get verified => verification == Verification.verified;
 
   /// Profile strength, 0..1.
@@ -120,6 +127,7 @@ class Profile extends Equatable {
     'verification_status': verification.name,
     'is_online': online,
     'telegram_username': telegram,
+    'distance_km': distanceKm,
   };
 
   Profile copyWith({
@@ -144,6 +152,7 @@ class Profile extends Equatable {
   }) => Profile(
     id: id,
     online: online,
+    distanceKm: distanceKm,
     gender: gender ?? this.gender,
     name: name ?? this.name,
     age: age ?? this.age,
@@ -167,7 +176,7 @@ class Profile extends Equatable {
   @override
   List<Object?> get props => [
     id, gender, name, age, birthDate, city, latitude, longitude, profession, education, heightCm, maritalStatus, about,
-    interests, photos, lookingFor, traits, verification, online, telegram,
+    interests, photos, lookingFor, traits, verification, online, telegram, distanceKm,
   ];
 }
 
@@ -191,8 +200,10 @@ class ProfileFilter extends Equatable {
   bool matches(Profile p, String query) {
     final q = query.trim().toLowerCase();
     if (q.isNotEmpty && !'${p.name} ${p.city} ${p.profession} ${p.interests.join(' ')}'.toLowerCase().contains(q)) return false;
+    if (!isActive) return true;
     return p.age >= minAge &&
-        p.age <= maxAge &&
+        // The slider ends at 50, which stands for 50 and over.
+        (maxAge >= 50 || p.age <= maxAge) &&
         (city == null || p.city.toLowerCase() == city!.toLowerCase()) &&
         (education == null || p.education == education) &&
         (profession == null || p.profession == profession) &&

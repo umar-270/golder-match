@@ -8,7 +8,6 @@ import '../../features/membership/domain/plan.dart';
 import '../../features/notifications/domain/app_notification.dart';
 import '../../features/notifications/domain/notification_repository.dart';
 import '../../features/profiles/domain/profile.dart';
-import '../../features/profiles/domain/profile_repository.dart';
 import '../../features/safety/domain/safety_repository.dart';
 import '../../features/settings/domain/settings.dart';
 import '../../features/shortlist/domain/shortlist_repository.dart';
@@ -26,6 +25,11 @@ Profile _profile(String id) => kPlaceholderProfiles.firstWhere(
   orElse: () => throw const AppException('not_found', 'This profile is no longer available.'),
 );
 
+/// These features do not reach the server yet, so they must not claim success for a real member.
+void _demoOnly(String id, String feature) {
+  if (isServerId(id)) throw AppException('not_connected', '$feature is not available for this member yet.');
+}
+
 Set<String> _blocked(Map<String, dynamic> data) => {for (final id in data['blocked'] as List? ?? const []) id as String};
 
 List<Invitation> _invitations(Map<String, dynamic> data) {
@@ -36,16 +40,14 @@ List<Invitation> _invitations(Map<String, dynamic> data) {
   ];
 }
 
-class MockProfileRepository implements ProfileRepository {
+class MockProfileRepository {
   MockProfileRepository(this.db);
   final MockDb db;
 
   Profile? _mine(Map<String, dynamic> data) => data['profile'] == null ? null : Profile.fromJson(data['profile'] as Map<String, dynamic>);
 
-  @override
   Future<Profile?> me() async => _mine(await db.mine());
 
-  @override
   Future<Profile> save(Profile profile) async {
     await db.wait();
     final userId = await db.userId();
@@ -57,37 +59,12 @@ class MockProfileRepository implements ProfileRepository {
     return saved;
   }
 
-  @override
   Future<Profile> byId(String id) async {
-    await db.wait();
+    await db.log('Profile: byId').wait();
     final mine = _mine(await db.mine());
     return mine?.id == id ? mine! : _profile(id);
   }
 
-  @override
-  Future<List<Profile>> discover({ProfileFilter filter = const ProfileFilter(), String query = ''}) async {
-    await db.wait();
-    final data = await db.mine();
-    final me = _mine(data);
-    if (me == null) return const [];
-    final blocked = _blocked(data);
-    // A woman only sees men whose invitation to her is open or accepted.
-    final allowed = me.gender != Gender.female
-        ? null
-        : {
-            for (final i in _invitations(data))
-              if (i.toId == me.id && i.live) i.fromId,
-          };
-    return [
-      for (final p in kPlaceholderProfiles)
-        if (p.gender == me.gender.seeks && !blocked.contains(p.id) && (allowed == null || allowed.contains(p.id)) && filter.matches(p, query)) p,
-    ];
-  }
-
-  @override
-  Future<String> uploadPhoto(String localPhoto) async => localPhoto;
-
-  @override
   Future<Profile> submitSelfie(String localPhoto) async {
     await db.wait();
     final mine = _mine(await db.mine());
@@ -105,13 +82,14 @@ class MockInvitationRepository implements InvitationRepository {
 
   @override
   Future<List<Invitation>> list() async {
-    await db.wait();
+    await db.log('Invitation: list').wait();
     return _invitations(await db.mine())..sort((a, b) => b.sentAt.compareTo(a.sentAt));
   }
 
   @override
   Future<void> send(String toUserId, String note) async {
-    await db.wait();
+    await db.log('Invitation: send').wait();
+    _demoOnly(toUserId, 'Sending invitations');
     final userId = await db.userId();
     final data = await db.mine();
     final all = _invitations(data);
@@ -134,7 +112,7 @@ class MockInvitationRepository implements InvitationRepository {
 
   @override
   Future<void> respond(String id, {required bool accept}) async {
-    await db.wait();
+    await db.log('Invitation: respond').wait();
     final invitation = _invitations(await db.mine()).where((i) => i.id == id).firstOrNull;
     if (invitation == null || invitation.expired) throw const AppException('expired', 'This invitation has expired.');
     await db.update((d) {
@@ -146,7 +124,7 @@ class MockInvitationRepository implements InvitationRepository {
 
   @override
   Future<void> withdraw(String id) async {
-    await db.wait();
+    await db.log('Invitation: withdraw').wait();
     await db.update((d) => d['invitations'] = [...rows(d, 'invitations').where((r) => r['id'] != id)]);
   }
 }
@@ -161,7 +139,7 @@ class MockChatRepository implements ChatRepository {
 
   @override
   Future<List<Match>> matches() async {
-    await db.wait();
+    await db.log('Chat: matches').wait();
     final data = await db.mine();
     final contacts = data['contacts'] as Map? ?? const {};
     return [
@@ -180,13 +158,13 @@ class MockChatRepository implements ChatRepository {
 
   @override
   Future<List<Message>> messages(String matchId) async {
-    await db.wait();
+    await db.log('Chat: messages').wait();
     return _thread(await db.mine(), matchId);
   }
 
   @override
   Future<Message> send(String matchId, {required String clientId, String text = '', String? localPhoto}) async {
-    await db.wait();
+    await db.log('Chat: send').wait();
     final message = Message(
       id: clientId,
       matchId: matchId,
@@ -207,11 +185,11 @@ class MockChatRepository implements ChatRepository {
   }
 
   @override
-  Future<void> markRead(String matchId) => db.update((d) => (d['unread'] as Map<String, dynamic>?)?.remove(matchId));
+  Future<void> markRead(String matchId) => db.log('Chat: markRead').update((d) => (d['unread'] as Map<String, dynamic>?)?.remove(matchId));
 
   @override
   Future<void> requestContact(String matchId, String channel) async {
-    await db.wait();
+    await db.log('Chat: requestContact').wait();
     await db.update((d) {
       final contacts = d['contacts'] as Map<String, dynamic>? ?? <String, dynamic>{};
       contacts[matchId] = {...contacts[matchId] as List? ?? const [], channel}.toList();
@@ -226,7 +204,7 @@ class MockMembershipRepository implements MembershipRepository {
 
   @override
   Future<List<Plan>> plans() async {
-    await db.wait();
+    await db.log('Membership: plans').wait();
     return const [
       Plan(id: 'monthly', title: 'Monthly', priceCents: 1999, currency: 'USD', intervalMonths: 1, benefits: ['Unlimited invitations', 'Chat after acceptance', 'See who viewed you']),
       Plan(
@@ -251,19 +229,19 @@ class MockMembershipRepository implements MembershipRepository {
 
   @override
   Future<Membership?> current() async {
-    final m = (await db.mine())['membership'];
+    final m = (await db.log('Membership: current').mine())['membership'];
     return m == null ? null : Membership.fromJson(m as Map<String, dynamic>);
   }
 
   @override
   Future<Uri> checkout(String planId, String method) async {
-    await db.wait();
+    await db.log('Membership: checkout').wait();
     throw const AppException('payments_unavailable', 'Payments are not open yet. You have not been charged.');
   }
 
   @override
   Future<Membership?> restore() async {
-    await db.wait();
+    await db.log('Membership: restore').wait();
     return current();
   }
 }
@@ -274,19 +252,19 @@ class MockNotificationRepository implements NotificationRepository {
 
   @override
   Future<List<AppNotification>> list() async {
-    await db.wait();
+    await db.log('Notification: list').wait();
     return [...rows(await db.mine(), 'notifications').map(AppNotification.fromJson)]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
   }
 
   @override
-  Future<void> markAllRead() => db.update((d) {
+  Future<void> markAllRead() => db.log('Notification: markAllRead').update((d) {
     for (final r in rows(d, 'notifications')) {
       r['is_read'] = true;
     }
   });
 
   @override
-  Future<void> registerPushToken(String token, String platform) => db.wait();
+  Future<void> registerPushToken(String token, String platform) => db.log('Notification: registerPushToken').wait();
 }
 
 class MockSettingsRepository implements SettingsRepository {
@@ -294,10 +272,10 @@ class MockSettingsRepository implements SettingsRepository {
   final MockDb db;
 
   @override
-  Future<Settings> load() async => Settings.fromJson((await db.mine())['settings'] as Map<String, dynamic>? ?? const {});
+  Future<Settings> load() async => Settings.fromJson((await db.log('Settings: load').mine())['settings'] as Map<String, dynamic>? ?? const {});
 
   @override
-  Future<void> save(Settings settings) => db.update((d) => d['settings'] = settings.toJson());
+  Future<void> save(Settings settings) => db.log('Settings: save').update((d) => d['settings'] = settings.toJson());
 }
 
 class MockSafetyRepository implements SafetyRepository {
@@ -306,19 +284,23 @@ class MockSafetyRepository implements SafetyRepository {
 
   @override
   Future<List<Profile>> blocked() async {
-    await db.wait();
+    await db.log('Safety: blocked').wait();
     return [for (final id in _blocked(await db.mine())) _profile(id)];
   }
 
   @override
-  Future<void> block(String userId) => db.update((d) => d['blocked'] = {..._blocked(d), userId}.toList());
+  Future<void> block(String userId) async {
+    _demoOnly(userId, 'Blocking');
+    await db.log('Safety: block').update((d) => d['blocked'] = {..._blocked(d), userId}.toList());
+  }
 
   @override
-  Future<void> unblock(String userId) => db.update((d) => d['blocked'] = (_blocked(d)..remove(userId)).toList());
+  Future<void> unblock(String userId) => db.log('Safety: unblock').update((d) => d['blocked'] = (_blocked(d)..remove(userId)).toList());
 
   @override
   Future<void> report(String? userId, String reason) async {
-    await db.wait();
+    await db.log('Safety: report').wait();
+    if (userId != null) _demoOnly(userId, 'Reporting');
     await db.update((d) => d['reports'] = [...rows(d, 'reports'), {'user_id': userId, 'reason': reason}]);
   }
 }
@@ -331,20 +313,28 @@ class MockShortlistRepository implements ShortlistRepository {
 
   @override
   Future<List<Profile>> list() async {
-    await db.wait();
+    await db.log('Shortlist: list').wait();
     final data = await db.mine();
     final blocked = _blocked(data);
+    final people = data['people'] as Map? ?? const {};
     return [
       for (final id in _ids(data))
-        if (!blocked.contains(id)) _profile(id),
+        if (people[id] case final Map<String, dynamic> saved) Profile.fromJson(saved) else if (!blocked.contains(id)) _profile(id),
     ];
   }
 
   @override
-  Future<void> add(String userId) => db.update((d) => d['shortlist'] = {..._ids(d), userId}.toList());
+  Future<void> add(String userId) => db.log('Shortlist: add').update((d) {
+    d['shortlist'] = {..._ids(d), userId}.toList();
+    // A real member is stored as last seen.
+    if (db.seen[userId] case final p?) d['people'] = {...d['people'] as Map? ?? const {}, userId: p.toJson()};
+  });
 
   @override
-  Future<void> remove(String userId) => db.update((d) => d['shortlist'] = [..._ids(d).where((id) => id != userId)]);
+  Future<void> remove(String userId) => db.log('Shortlist: remove').update((d) {
+    d['shortlist'] = [..._ids(d).where((id) => id != userId)];
+    (d['people'] as Map?)?.remove(userId);
+  });
 }
 
 class MockSupportRepository implements SupportRepository {
@@ -353,20 +343,20 @@ class MockSupportRepository implements SupportRepository {
 
   @override
   Future<List<SupportMessage>> messages() async {
-    await db.wait();
+    await db.log('Support: messages').wait();
     return [...rows(await db.mine(), 'support').map(SupportMessage.fromJson)];
   }
 
   @override
   Future<void> send(String text) async {
-    await db.wait();
+    await db.log('Support: send').wait();
     final message = SupportMessage(id: db.newId('sup'), fromMember: true, text: text, sentAt: DateTime.now());
     await db.update((d) => d['support'] = [...rows(d, 'support'), message.toJson()]);
   }
 
   @override
   Future<String> webLoginCode() async {
-    await db.wait();
+    await db.log('Support: webLoginCode').wait();
     throw const AppException('unavailable', 'Web sign-in is not open yet.');
   }
 }

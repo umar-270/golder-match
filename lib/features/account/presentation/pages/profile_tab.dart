@@ -46,6 +46,7 @@ class ProfileTab extends StatelessWidget {
     final deps = context.read<Dependencies>();
     final session = context.read<SessionBloc>();
     if (!await confirmAccountDeletion(context)) return;
+    if (context.mounted) showToast(context, 'Deleting your account…');
     try {
       await deps.auth.deleteAccount();
       session.add(AccountDeleted());

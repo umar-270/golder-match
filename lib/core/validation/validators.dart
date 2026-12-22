@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 /// Each validator returns the message to show under the field, or null when valid.
 class Validators {
   static final _email = RegExp(r'^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$');
-  static final _phone = RegExp(r'^\+?\d{10,15}$');
+  static final _phone = RegExp(r'^\+\d{10,15}$');
   static final _name = RegExp(r"^[\p{L}\p{M}][\p{L}\p{M} .'-]*$", unicode: true);
 
   static String? email(String? v) {
@@ -13,32 +13,21 @@ class Validators {
   }
 
   static String? phone(String? v) {
-    final s = (v ?? '').replaceAll(RegExp(r'[\s-]'), '');
+    final s = normalizePhone(v ?? '');
     if (s.isEmpty) return 'Enter your phone number';
-    return _phone.hasMatch(s) ? null : 'Enter 10 to 15 digits, with country code';
+    return _phone.hasMatch(s) ? null : 'Start with + and your country code';
   }
 
-  /// Sign-in accepts either.
-  static String? identifier(String? v) {
-    final s = (v ?? '').trim();
-    if (s.isEmpty) return 'Enter your email or phone number';
-    if (s.contains(RegExp('[A-Za-z@]'))) return email(s);
-    return phone(s);
-  }
+  static String normalizeEmail(String v) => v.trim().toLowerCase();
 
-  /// Lower-case email, or digits only for a phone number.
-  static String normalizeIdentifier(String v) {
-    final s = v.trim();
-    return s.contains('@') ? s.toLowerCase() : s.replaceAll(RegExp(r'[\s-]'), '');
-  }
+  /// `+`, country code and digits.
+  static String normalizePhone(String v) => v.replaceAll(RegExp(r'[\s-]'), '');
 
   static String? password(String? v) {
     final s = v ?? '';
     if (s.isEmpty) return 'Enter a password';
-    if (s.length < 8) return 'Use at least 8 characters';
+    if (s.length < 6) return 'Use at least 6 characters';
     if (s.length > 64) return 'Use at most 64 characters';
-    if (!s.contains(RegExp('[A-Z]')) || !s.contains(RegExp('[a-z]'))) return 'Add upper and lower case letters';
-    if (!s.contains(RegExp(r'\d'))) return 'Add a number';
     return null;
   }
 
@@ -52,7 +41,7 @@ class Validators {
           s.contains(RegExp(r'[^A-Za-z0-9]')) || s.length >= 12,
         ].where((ok) => ok).length.clamp(1, 4);
 
-  static String? otp(String? v) => RegExp(r'^\d{6}$').hasMatch(v ?? '') ? null : 'Enter the 6-digit code';
+  static String? otp(String? v) => RegExp(r'^\d{4}$').hasMatch(v ?? '') ? null : 'Enter the 4-digit code';
 
   static String? name(String? v) {
     final s = (v ?? '').trim();

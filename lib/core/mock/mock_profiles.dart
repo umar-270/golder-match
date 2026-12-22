@@ -300,8 +300,8 @@ Map<String, List<String>> _traits(Gender g, int i, String netWorth) => {
   'Body type': [kTraits['Body type']!.$2[i % 3]],
   'Languages': ['English', if (i.isEven) 'Urdu' else 'Hindi'],
   'English level': [i.isEven ? 'Fluent' : 'Native'],
-  'Smoking': [i % 5 == 0 ? 'Sometimes' : 'Never'],
-  'Kids': [i % 4 == 0 ? '1' : 'None'],
+  'Smoking': [i % 5 == 0 ? 'Sometimes' : 'No'],
+  'Kids': [i % 4 == 0 ? 'Have, want more' : "Don't have, want"],
   'Net worth': [
     netWorth.startsWith('Under')
         ? 'Under \$50k'
@@ -328,7 +328,7 @@ Profile _build(_Row r, Gender g, int i) => Profile(
   photos: [r.$10.startsWith('mono:') ? r.$10 : photoUrl(r.$10), photoUrl(_scenes[i % 6]), photoUrl(_scenes[(i + 2) % 6])],
   verification: i % 5 == 4 ? Verification.pending : Verification.verified,
   online: i % 3 == 0,
-  lookingFor: [kLookingFor[3 + i % 2]],
+  lookingFor: [kLookingFor[2 + i % 2]],
   traits: _traits(g, i, r.$8),
 );
 

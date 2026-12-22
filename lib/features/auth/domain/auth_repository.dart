@@ -1,23 +1,27 @@
 import 'user.dart';
 
-enum OtpPurpose { register, resetPassword }
-
-/// `identifier` is a lower-case email or a phone number in digits.
+/// Emails are lower-case; phone numbers are `+`, country code and digits.
 abstract class AuthRepository {
-  /// The user of the stored session, or null when signed out.
+  /// Emits the message to show when the server no longer accepts the session.
+  Stream<String> get sessionExpired;
+
+  /// The user of the stored session, or null when signed out or expired.
   Future<User?> restore();
 
-  /// Creates the account and sends a 6-digit code.
-  Future<void> register(String identifier, String password);
+  /// Emails a 4-digit sign-up code. Also used to send another one.
+  /// The answer is the same when the email already has an account, but then no code is sent.
+  Future<void> sendOtp(String email);
 
-  /// Confirms a new account and starts its session.
-  Future<User> verifyOtp(String identifier, String code);
-  Future<void> resendOtp(String identifier, OtpPurpose purpose);
+  /// Creates the account and starts its session.
+  Future<User> register({required String email, required String phone, required String password, required String otp});
+  Future<User> login(String email, String password);
 
-  /// Throws `AppException('unverified')` when the code was never entered.
-  Future<User> login(String identifier, String password);
-  Future<void> requestPasswordReset(String identifier);
-  Future<void> resetPassword(String identifier, String code, String newPassword);
+  /// Signs in, or signs up, with an ID token from Google.
+  Future<User> googleAuth(String idToken, {String? googleId});
+
+  /// Emails a 4-digit reset code. Also used to send another one.
+  Future<void> forgotPassword(String email);
+  Future<void> resetPassword({required String email, required String otp, required String newPassword});
   Future<void> logout();
   Future<void> deleteAccount();
 }

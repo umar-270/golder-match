@@ -8,53 +8,14 @@ import '../../features/membership/domain/plan.dart';
 import '../../features/notifications/domain/app_notification.dart';
 import '../../features/notifications/domain/notification_repository.dart';
 import '../../features/profiles/domain/profile.dart';
-import '../../features/profiles/domain/profile_repository.dart';
 import '../../features/safety/domain/safety_repository.dart';
 import '../../features/settings/domain/settings.dart';
 import '../../features/shortlist/domain/shortlist_repository.dart';
 import '../../features/support/domain/support_repository.dart';
-import '../errors.dart';
 import '../services/photo_service.dart';
 import 'api_client.dart';
 
 // TODO API: request and response fields are listed in docs/API.md.
-
-Profile _profile(dynamic data) => Profile.fromJson(data as Map<String, dynamic>);
-
-class ApiProfileRepository implements ProfileRepository {
-  ApiProfileRepository(this.api);
-  final ApiClient api;
-
-  @override
-  Future<Profile?> me() async {
-    try {
-      return _profile(await api.get('/me/profile'));
-    } on AppException catch (e) {
-      if (e.code == 'profile_missing' || e.code == 'http_404') return null;
-      rethrow;
-    }
-  }
-
-  @override
-  Future<Profile> save(Profile profile) async => _profile(await api.put('/me/profile', profile.toJson()));
-
-  @override
-  Future<Profile> byId(String id) async => _profile(await api.get('/profiles/$id'));
-
-  @override
-  Future<List<Profile>> discover({ProfileFilter filter = const ProfileFilter(), String query = ''}) async =>
-      listOf(await api.get('/discover', {...filter.toQuery(), if (query.trim().isNotEmpty) 'q': query.trim()}), Profile.fromJson);
-
-  @override
-  Future<String> uploadPhoto(String localPhoto) async {
-    if (!PhotoFiles.isLocal(localPhoto)) return localPhoto;
-    final data = await api.upload('/me/photos', PhotoFiles.path(localPhoto));
-    return data['url'] as String;
-  }
-
-  @override
-  Future<Profile> submitSelfie(String localPhoto) async => _profile(await api.upload('/me/verification', PhotoFiles.path(localPhoto)));
-}
 
 class ApiInvitationRepository implements InvitationRepository {
   ApiInvitationRepository(this.api);

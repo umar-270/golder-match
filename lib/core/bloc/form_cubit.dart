@@ -21,6 +21,10 @@ class FormCubit extends Cubit<FormData> {
 
   void set(String field, String value) => emit(FormData(values: {...state.values, field: value}, busy: state.busy));
 
+  /// Shows an error from outside [submit], or clears it.
+  void showError(Object? error) =>
+      emit(FormData(values: state.values, busy: state.busy, error: error == null ? null : errorText(error)));
+
   /// Returns the error, so a caller can react to its code.
   Future<Object?> submit(Future<void> Function() action) async {
     if (state.busy) return null;

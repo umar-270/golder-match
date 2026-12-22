@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:golden_match/app/app.dart';
 import 'package:golden_match/app/routes.dart';
-import 'package:golden_match/core/config.dart';
 import 'package:golden_match/core/storage/stores.dart';
 import 'package:golden_match/features/profiles/domain/profile.dart';
 
@@ -22,15 +21,15 @@ void size(WidgetTester tester, Size size) {
   addTearDown(tester.view.reset);
 }
 
-Future<(MemoryStore, MemorySecureStore)> signedIn(Gender gender) async {
+Future<(MemoryStore, MemorySecureStore, FakeServer)> signedIn(Gender gender) async {
   final prefs = MemoryStore(), secure = MemorySecureStore();
-  final d = fakeDependencies(prefs: prefs, secure: secure);
+  final server = FakeServer();
+  final d = fakeDependencies(prefs: prefs, secure: secure, server: server);
   prefs.values['installed'] = 'yes';
   prefs.values['intro_seen'] = 'yes';
-  await d.auth.register('a@b.co', 'Abcdef12');
-  await d.auth.verifyOtp('a@b.co', AppConfig.mockOtp);
+  await signUp(d);
   await d.profiles.save(member.copyWith(gender: gender));
-  return (prefs, secure);
+  return (prefs, secure, server);
 }
 
 void main() {
@@ -59,8 +58,8 @@ void main() {
     for (final screen in const [Size(320, 568), Size(430, 932)]) {
       testWidgets('main screens have no overflow: ${gender.name} ${screen.width.toInt()}x${screen.height.toInt()}', (tester) async {
         size(tester, screen);
-        final (prefs, secure) = await signedIn(gender);
-        await tester.pumpWidget(GoldenMatchApp(dependencies: fakeDependencies(prefs: prefs, secure: secure)));
+        final (prefs, secure, server) = await signedIn(gender);
+        await tester.pumpWidget(GoldenMatchApp(dependencies: fakeDependencies(prefs: prefs, secure: secure, server: server)));
         await settle(tester);
         expect(tester.takeException(), isNull);
 
