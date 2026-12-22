@@ -29,7 +29,7 @@ class ShellPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MultiBlocProvider(
-    providers: [BlocProvider(create: (_) => NavBloc()), BlocProvider(create: (_) => LayoutCubit())],
+    providers: [BlocProvider(create: (_) => NavBloc())],
     child: BlocBuilder<NavBloc, int>(
       builder: (context, index) {
         // Index 4 is Chats: reached from Invitations, with no item of its own.

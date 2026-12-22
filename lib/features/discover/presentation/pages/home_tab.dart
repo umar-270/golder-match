@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -19,118 +20,158 @@ import '../../../profiles/domain/profile.dart';
 import '../../../profiles/presentation/profile_widgets.dart';
 import '../discover_cubit.dart';
 
-/// List or grid.
-class LayoutCubit extends Cubit<bool> {
-  LayoutCubit() : super(false);
-  void toggle() => emit(!state);
+/// Cards revealed per scroll step.
+const _kPage = 12;
+
+class HomeTab extends StatefulWidget {
+  const HomeTab({super.key});
+
+  @override
+  State<HomeTab> createState() => _HomeTabState();
 }
 
-class HomeTab extends StatelessWidget {
-  const HomeTab({super.key});
+class _HomeTabState extends State<HomeTab> {
+  int _shown = _kPage;
+
+  /// Scroll length when the last page was added, so one page loads per growth.
+  double? _grownAt;
+
+  bool _onScroll(ScrollNotification n, int total) {
+    final m = n.metrics;
+    if (m.axis == Axis.vertical && m.extentAfter < 600 && _shown < total && m.maxScrollExtent != _grownAt) {
+      _grownAt = m.maxScrollExtent;
+      setState(() => _shown += _kPage);
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
     final me = context.watch<SessionBloc>().state.me;
     final state = context.watch<DiscoverCubit>().state;
-    final grid = context.watch<LayoutCubit>().state;
     final data = state.data;
     final people = data?.people ?? const <Profile>[];
     final filtered = data != null && (data.filter.isActive || data.query.isNotEmpty);
+    final shown = _shown.clamp(0, people.length);
 
-    return RefreshIndicator(
-      color: AppColors.peach,
-      onRefresh: () => context.read<DiscoverCubit>().load(silent: true),
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-            sliver: SliverList.list(
-              children: [
-                _Header(me: me),
-                const SizedBox(height: 14),
-                const _SearchRow(),
-                const SizedBox(height: 14),
-                _Banner(me: me),
-                Row(
+    return BlocListener<DiscoverCubit, Loadable<DiscoverData>>(
+      listenWhen: (a, b) => a.data?.people != b.data?.people,
+      listener: (_, _) => setState(() => _shown = _kPage),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) => _onScroll(n, people.length),
+        child: RefreshIndicator(
+          color: AppColors.peach,
+          onRefresh: () => context.read<DiscoverCubit>().load(silent: true),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                sliver: SliverList.list(
                   children: [
-                    Expanded(
-                      child: SectionTitle(
-                        data == null
-                            ? 'Curating for you'
-                            : me.gender.canInvite
-                            ? '${people.length} introductions'
-                            : '${people.length} profiles open to you',
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Shortlist',
-                      onPressed: () => Navigator.pushNamed(context, Routes.shortlist),
-                      icon: const Icon(Icons.favorite_border_rounded),
-                    ),
-                    IconButton(
-                      tooltip: grid ? 'List view' : 'Grid view',
-                      onPressed: () => context.read<LayoutCubit>().toggle(),
-                      icon: Icon(grid ? Icons.view_agenda_outlined : Icons.grid_view_rounded),
+                    _Header(me: me),
+                    const SizedBox(height: 14),
+                    const _SearchRow(),
+                    const SizedBox(height: 14),
+                    _Banner(me: me),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SectionTitle(
+                            data == null
+                                ? 'Curating for you'
+                                : me.gender.canInvite
+                                ? '${people.length} introductions'
+                                : '${people.length} profiles open to you',
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Shortlist',
+                          onPressed: () => Navigator.pushNamed(context, Routes.shortlist),
+                          icon: const Icon(Icons.favorite_border_rounded),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          if (data == null && !state.failed)
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              sliver: SliverList.builder(itemCount: 2, itemBuilder: (_, _) => const _Skeleton()),
-            )
-          else if (data == null)
-            SliverToBoxAdapter(child: ErrorRetry(message: state.error!, onRetry: () => context.read<DiscoverCubit>().load()))
-          else if (people.isEmpty && !filtered && me.gender == Gender.female)
-            const SliverToBoxAdapter(
-              child: EmptyState(
-                icon: Icons.mail_outline_rounded,
-                title: 'No profiles open to you',
-                message: 'A man\'s profile appears here only while his invitation to you is open.',
               ),
-            )
-          else if (people.isEmpty)
-            SliverToBoxAdapter(
-              child: EmptyState(
-                icon: Icons.search_off_rounded,
-                title: 'No profiles found',
-                message: 'Try a different search or relax your filters.',
-                action: 'Reset filters',
-                onAction: () => context.read<DiscoverCubit>().reset(),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
-              sliver: grid
-                  ? SliverGrid.builder(
-                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 240,
-                        mainAxisExtent: 250,
-                        crossAxisSpacing: 12,
-                        mainAxisSpacing: 12,
+              if (data == null && !state.failed)
+                _CardGrid(count: 6, builder: (_, _) => const _Skeleton())
+              else if (data == null)
+                SliverToBoxAdapter(child: ErrorRetry(message: state.error!, onRetry: () => context.read<DiscoverCubit>().load()))
+              else if (people.isEmpty && !filtered && me.gender == Gender.female)
+                const SliverToBoxAdapter(
+                  child: EmptyState(
+                    icon: Icons.mail_outline_rounded,
+                    title: 'No profiles open to you',
+                    message: 'A man\'s profile appears here only while his invitation to you is open.',
+                  ),
+                )
+              else if (people.isEmpty)
+                SliverToBoxAdapter(
+                  child: EmptyState(
+                    icon: Icons.search_off_rounded,
+                    title: 'No profiles found',
+                    message: 'Try a different search or relax your filters.',
+                    action: 'Reset filters',
+                    onAction: () => context.read<DiscoverCubit>().reset(),
+                  ),
+                )
+              else ...[
+                _CardGrid(
+                  count: shown,
+                  builder: (_, i) => FadeSlideIn(
+                    key: ValueKey(people[i].id),
+                    index: i % _kPage,
+                    child: _DiscoverCard(people[i], me: me),
+                  ),
+                ),
+                if (shown < people.length)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.only(bottom: 24),
+                      child: Center(
+                        child: SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: AppColors.peach)),
                       ),
-                      itemCount: people.length,
-                      itemBuilder: (_, i) => FadeSlideIn(
-                        key: ValueKey(people[i].id),
-                        index: i,
-                        child: ProfileTile(people[i], source: 'home'),
-                      ),
-                    )
-                  : SliverList.builder(
-                      itemCount: people.length,
-                      itemBuilder: (_, i) => FadeSlideIn(key: ValueKey(people[i].id), index: i, child: _ProfileCard(people[i])),
                     ),
-            ),
-        ],
+                  ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }
+}
+
+/// Two cards a row, sized so three rows fill the visible area.
+class _CardGrid extends StatelessWidget {
+  const _CardGrid({required this.count, required this.builder});
+  final int count;
+  final NullableIndexedWidgetBuilder builder;
+
+  static const _gap = 10.0;
+
+  @override
+  Widget build(BuildContext context) => SliverPadding(
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+    sliver: SliverLayoutBuilder(
+      builder: (context, constraints) {
+        final rowHeight = ((constraints.viewportMainAxisExtent - 2 * _gap - 24) / 3).clamp(170.0, 260.0);
+        return SliverGrid.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisExtent: rowHeight,
+            crossAxisSpacing: _gap,
+            mainAxisSpacing: _gap,
+          ),
+          itemCount: count,
+          itemBuilder: builder,
+        );
+      },
+    ),
+  );
 }
 
 class _Header extends StatelessWidget {
@@ -309,29 +350,12 @@ class _Skeleton extends StatelessWidget {
   const _Skeleton();
 
   @override
-  Widget build(BuildContext context) {
-    Widget bar(double h, [double w = double.infinity]) => Container(
-      height: h,
-      width: w,
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(h > 40 ? 24 : 8)),
-    );
-    return Shimmer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [bar(260), bar(14, 180), bar(14, 120), const SizedBox(height: 10)],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Shimmer(
+    child: DecoratedBox(
+      decoration: BoxDecoration(color: AppColors.card, borderRadius: BorderRadius.circular(16)),
+    ),
+  );
 }
-
-/// Short status text for the relationship with [other].
-String? inviteLabel(Invitation? i) => switch (i?.status) {
-  InviteStatus.pending => 'Pending',
-  InviteStatus.accepted => 'Matched',
-  InviteStatus.declined => 'Declined',
-  null => null,
-};
 
 void openProfile(BuildContext context, Profile p, String heroTag) =>
     Navigator.pushNamed(context, Routes.detailOf(p.id), arguments: DetailArgs(heroTag: heroTag));
@@ -342,113 +366,106 @@ Widget _photoShade() => const DecoratedBox(
   ),
 );
 
-class _ProfileCard extends StatelessWidget {
-  const _ProfileCard(this.p);
+/// Straight-line distance between two members, when both shared a location.
+double? _distanceKm(Profile a, Profile b) {
+  final (lat1, lon1, lat2, lon2) = (a.latitude, a.longitude, b.latitude, b.longitude);
+  if (lat1 == null || lon1 == null || lat2 == null || lon2 == null) return null;
+  double rad(double d) => d * math.pi / 180;
+  final h = math.pow(math.sin(rad(lat2 - lat1) / 2), 2) +
+      math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.pow(math.sin(rad(lon2 - lon1) / 2), 2);
+  return 6371 * 2 * math.asin(math.sqrt(h));
+}
+
+String? _distanceLabel(double? km) => switch (km) {
+  null => null,
+  < 1 => 'under 1 km away',
+  _ => '${km.round()} km away',
+};
+
+/// Grid card on Discover: photo, online dot, name, age and where.
+class _DiscoverCard extends StatelessWidget {
+  const _DiscoverCard(this.p, {required this.me});
   final Profile p;
+  final Profile me;
 
   @override
   Widget build(BuildContext context) {
-    final me = context.watch<SessionBloc>().state.me;
-    context.watch<InvitationsCubit>();
-    final inv = context.read<InvitationsCubit>().withMember(p.id);
     final tag = 'home-${p.id}';
-    final received = inv != null && inv.toId == me.id;
-    final view = !me.gender.canInvite || received;
-    final label = view
-        ? (inv == null ? 'View profile' : inviteLabel(inv)!)
-        : switch (inv?.status) {
-            null => 'Send invitation',
-            InviteStatus.pending => 'Sent',
-            InviteStatus.accepted => 'Matched',
-            InviteStatus.declined => 'Declined',
-          };
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: AppCard(
-        padding: EdgeInsets.zero,
-        onTap: () => openProfile(context, p, tag),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              height: (MediaQuery.sizeOf(context).height * .36).clamp(220, 340),
-              width: double.infinity,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Hero(
-                      tag: tag,
-                      child: NetImage(p.photo, label: p.name),
+    final where = [if (p.city.isNotEmpty) p.city, ?_distanceLabel(_distanceKm(me, p))].join(', ');
+    return Pressable(
+      onTap: () => openProfile(context, p, tag),
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), boxShadow: softShadow(.06)),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Hero(
+                tag: tag,
+                child: NetImage(p.photo, label: p.name),
+              ),
+              _photoShade(),
+              if (p.online)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Semantics(
+                    label: 'Online',
+                    child: Container(
+                      width: 11,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: AppColors.success,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.6),
+                      ),
                     ),
-                    _photoShade(),
-                    if (inv != null && inv.status == InviteStatus.pending) Positioned(top: 56, left: 12, child: ExpiryChip(inv)),
-                    if (inv != null)
-                      Positioned(top: 12, left: 12, child: Pill(inviteLabel(inv)!, icon: Icons.mail_rounded, selected: true)),
-                    Positioned(top: 12, right: 12, child: ShortlistButton(p.id)),
-                    Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: 14,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  '${p.name}, ${p.age}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: display(22, color: Colors.white),
-                                ),
-                              ),
-                              if (p.verified) const Padding(padding: EdgeInsets.only(left: 6), child: VerifiedBadge()),
-                            ],
+                  ),
+                ),
+              Positioned(top: 6, right: 6, child: ShortlistButton(p.id, size: 30)),
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 9,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${p.firstName}, ${p.age}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: display(15, color: Colors.white),
                           ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              const Icon(Icons.location_on_outlined, size: 15, color: AppColors.peach),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  '${p.city} · ${p.profession}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(color: AppColors.peach),
-                                ),
-                              ),
-                            ],
+                        ),
+                        if (p.verified) const Padding(padding: EdgeInsets.only(left: 4), child: VerifiedBadge(size: 14)),
+                      ],
+                    ),
+                    if (where.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          const Icon(Icons.location_on_outlined, size: 12, color: AppColors.peach),
+                          const SizedBox(width: 2),
+                          Expanded(
+                            child: Text(
+                              where,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: AppColors.peach, fontSize: 11.5),
+                            ),
                           ),
                         ],
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  InterestPills(p.interests),
-                  const SizedBox(height: 12),
-                  AppButton(
-                    label,
-                    height: 48,
-                    icon: !view && inv == null ? Icons.send_rounded : null,
-                    onTap: view
-                        ? () => openProfile(context, p, tag)
-                        : (inv == null ? () => sendInvitation(context, p) : null),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
